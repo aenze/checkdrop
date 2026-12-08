@@ -1127,3 +1127,20 @@ components:
         status: { type: integer, minimum: 400, maximum: 599 }
         detail: { type: string }
         request_id: { type: string }
+        scan_code:
+          description: >-
+            Operator form scan failures. scan_busy and scan_timeout return HTTP 503;
+            other scan failures return HTTP 400.
+          $ref: "#/components/schemas/FormScanErrorCode"
+    FormScanErrorCode:
+      type: string
+      enum:
+        - invalid_url
+        - private_target
+        - fetch_failed
+        - not_html
+        - body_too_large
+        - no_form_fields
+        - html_too_complex
+        - scan_timeout
+        - scan_busy

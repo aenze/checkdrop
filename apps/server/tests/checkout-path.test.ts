@@ -108,7 +108,7 @@ function integrationStore() {
     };
   };
   const calls = {
-    getRuntimeIntegrationById: vi.fn(async () => runtime()),
+    getRuntimeIntegrationById: vi.fn(async (): Promise<RuntimeIntegration | null> => runtime()),
     getRuntimeConfigById: vi.fn(async () => config()),
     getIntegrationById: vi.fn(async () => record()),
     getIntegration: vi.fn(async () => record()),
@@ -119,6 +119,75 @@ function integrationStore() {
   };
   return { current, calls, store: calls as unknown as IntegrationStore };
 }
+
+describe("embed lookup admission", () => {
+  it.each(["GET", "OPTIONS"])(
+    "limits unknown site lookups before the store (%s)",
+    async (method) => {
+      const integration = integrationStore();
+      integration.calls.getRuntimeIntegrationById.mockResolvedValue(null);
+      const app = createApp({
+        pilotStore: pilotStore(),
+        integrationStore: integration.store,
+        embedSigningSecret: SECRET,
+        rateLimiter: createPilotRateLimiter({ now: () => 0, clientAuthenticationLimit: 2 }),
+      });
+      const request = (index: number, ip = "192.0.2.1") =>
+        app.request(
+          `/v1/integration/config?site=cdp_site_unknown-${index}`,
+          { method, headers: { Origin: ORIGIN } },
+          { incoming: { socket: { remoteAddress: ip } } },
+        );
+      expect((await request(1)).status).toBe(403);
+      expect((await request(2)).status).toBe(403);
+      const throttled = await request(3);
+      expect(throttled.status).toBe(429);
+      expect(throttled.headers.get("Access-Control-Allow-Origin")).toBe(ORIGIN);
+      expect(throttled.headers.get("Vary")).toBe("Origin");
+      expect(throttled.headers.get("Retry-After")).toBe("60");
+      expect(throttled.headers.get("Access-Control-Expose-Headers")).toBe("Retry-After");
+      expect(integration.calls.getRuntimeIntegrationById).toHaveBeenCalledTimes(2);
+      expect((await request(4, "192.0.2.2")).status).toBe(403);
+      expect(integration.calls.getRuntimeIntegrationById).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it.each(["success", "error"])(
+    "bounds outstanding embed lookups and releases after %s",
+    async (outcome) => {
+      const integration = integrationStore();
+      const record = await integration.calls.getRuntimeIntegrationById();
+      if (!record) throw new Error("Expected the fixture's runtime integration");
+      integration.calls.getRuntimeIntegrationById.mockClear();
+      let finish: (record: RuntimeIntegration) => void = () => {};
+      let fail: (error: Error) => void = () => {};
+      integration.calls.getRuntimeIntegrationById.mockReturnValueOnce(
+        new Promise((resolve, reject) => {
+          finish = resolve;
+          fail = reject;
+        }),
+      );
+      const app = createApp({
+        pilotStore: pilotStore(),
+        integrationStore: integration.store,
+        embedSigningSecret: SECRET,
+        rateLimiter: createPilotRateLimiter({ now: () => 0, maxConcurrentAuthentication: 1 }),
+      });
+      const request = (site: string) =>
+        app.request(`/v1/integration/config?site=${site}`, { headers: { Origin: ORIGIN } });
+      const pending = request(SITE);
+      await vi.waitFor(() =>
+        expect(integration.calls.getRuntimeIntegrationById).toHaveBeenCalledTimes(1),
+      );
+      const busy = await request("cdp_site_another");
+      if (outcome === "error") fail(new Error("store unavailable"));
+      else finish(record);
+      expect((await pending).status).toBe(outcome === "error" ? 503 : 200);
+      expect(busy.status).toBe(429);
+      expect((await request(SITE)).status).toBe(200);
+    },
+  );
+});
 
 function pilotStore(recordUsage: PilotStore["recordUsage"] = async () => true): PilotStore {
   return {
@@ -207,6 +276,24 @@ async function configBody(response: Response) {
 }
 
 describe("runtime integration cache", () => {
+  it("serves cached integrations without spending lookup admission behind a shared IP", async () => {
+    const { app, integration } = embedApp({
+      rateLimiter: createPilotRateLimiter({ now: () => 0, clientAuthenticationLimit: 1 }),
+    });
+    expect((await config(app)).status).toBe(200);
+    const responses = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        app.request(`/v1/integration/config?site=${SITE}`, {
+          method: "OPTIONS",
+          headers: { Origin: ORIGIN, "Access-Control-Request-Method": "GET" },
+        }),
+      ),
+    );
+    expect(responses.map((response) => response.status)).toEqual(Array(20).fill(204));
+    expect((await validateName(app)).status).toBe(200);
+    expect(integration.calls.getRuntimeIntegrationById).toHaveBeenCalledTimes(1);
+  });
+
   it("serves config, preflights and checks from one load per integration", async () => {
     const { app, integration } = embedApp();
     const first = await config(app);

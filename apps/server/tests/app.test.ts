@@ -1228,6 +1228,113 @@ describe("M1 internal API", () => {
     expect(store.events).toHaveLength(1);
   });
 
+  it.each(["unknown prefix", "wrong secret", "revoked key"])(
+    "keeps %s attempts out of verified clients' budgets",
+    async (kind) => {
+      const store = memoryStore(activeKey);
+      const invalidKey = `cdp_ffffffffffff_${"b".repeat(43)}`;
+      const findKey = store.findApiKeyByPrefix;
+      store.findApiKeyByPrefix = async (prefix) =>
+        prefix === "cdp_ffffffffffff" && kind === "revoked key"
+          ? { ...activeKey, keyPrefix: prefix, state: "revoked", verifier: hashApiKey(invalidKey) }
+          : findKey(prefix);
+      const app = createApp({
+        pilotStore: store,
+        rateLimiter: createPilotRateLimiter({
+          now: () => 0,
+          globalAuthenticationLimit: 2,
+          prefixAuthenticationLimit: 1,
+        }),
+      });
+      for (let index = 0; index < 10; index += 1) {
+        const response = await app.request("/v1/phones/validate", {
+          method: "POST",
+          headers: {
+            "X-Checkdrop-Key": kind === "wrong secret" ? rawKey.replace(/a$/, "b") : invalidKey,
+          },
+        });
+        expect(response.status).toBe(401);
+      }
+      const response = await app.request("/v1/phones/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Checkdrop-Key": rawKey },
+        body: JSON.stringify({ phone: "777 123 456", country: "CZ" }),
+      });
+      expect(response.status).toBe(200);
+      expect(store.events).toHaveLength(1);
+    },
+  );
+
+  it("limits database verification by connection IP, ignoring spoofed forwarding headers", async () => {
+    const store = memoryStore(activeKey);
+    const findKey = vi.spyOn(store, "findApiKeyByPrefix");
+    const app = createApp({
+      pilotStore: store,
+      rateLimiter: createPilotRateLimiter({ now: () => 0, clientAuthenticationLimit: 2 }),
+    });
+    const request = (
+      ip: string,
+      index: number,
+      key = `cdp_${index.toString(16).padStart(12, "0")}_${"b".repeat(43)}`,
+    ) =>
+      app.request(
+        "/v1/phones/validate",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Checkdrop-Key": key,
+            "X-Forwarded-For": `198.51.100.${index}`,
+            "CF-Connecting-IP": `198.51.100.${index}`,
+          },
+          body: JSON.stringify({ phone: "777 123 456", country: "CZ" }),
+        },
+        { incoming: { socket: { remoteAddress: ip } } },
+      );
+    expect((await request("192.0.2.1", 1)).status).toBe(401);
+    expect((await request("192.0.2.1", 2)).status).toBe(401);
+    const throttled = await request("192.0.2.1", 3);
+    expect(throttled.status).toBe(429);
+    expect(throttled.headers.get("Retry-After")).toBe("60");
+    expect(findKey).toHaveBeenCalledTimes(2);
+    expect((await request("192.0.2.2", 4, rawKey)).status).toBe(200);
+  });
+
+  it.each(["success", "invalid key", "error"])(
+    "bounds concurrent key lookups and releases after %s",
+    async (result) => {
+      const store = memoryStore(activeKey);
+      let finish: (value: PilotApiKeyRecord | null) => void = () => {};
+      let fail: (reason: Error) => void = () => {};
+      const pending = new Promise<PilotApiKeyRecord | null>((resolve, reject) => {
+        finish = resolve;
+        fail = reject;
+      });
+      const findKey = vi.spyOn(store, "findApiKeyByPrefix").mockReturnValueOnce(pending);
+      const app = createApp({
+        pilotStore: store,
+        rateLimiter: createPilotRateLimiter({ now: () => 0, maxConcurrentAuthentication: 1 }),
+      });
+      const request = () =>
+        app.request("/v1/phones/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Checkdrop-Key": rawKey },
+          body: JSON.stringify({ phone: "777 123 456", country: "CZ" }),
+        });
+      const first = request();
+      await vi.waitFor(() => expect(findKey).toHaveBeenCalledTimes(1));
+      const busy = await request();
+      expect(busy.status).toBe(429);
+      expect(findKey).toHaveBeenCalledTimes(1);
+      if (result === "error") fail(new Error("database unavailable"));
+      else finish(result === "success" ? activeKey : null);
+      expect((await first).status).toBe(
+        result === "success" ? 200 : result === "error" ? 503 : 401,
+      );
+      expect((await request()).status).toBe(200);
+    },
+  );
+
   it("rejects an oversized idempotency key before validation is recorded", async () => {
     const store = memoryStore(activeKey);
     const response = await createApp({ pilotStore: store }).request("/v1/phones/validate", {

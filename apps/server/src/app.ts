@@ -28,6 +28,7 @@ import { type Context, Hono } from "hono";
 import { requestId } from "hono/request-id";
 import { registerAdminAuthRoutes } from "./admin-auth.js";
 import { extractApiKeyPrefix, hashIdempotencyKey, verifyApiKey } from "./api-key.js";
+import { createClientAddressResolver } from "./client-address.js";
 import {
   countryPacks,
   defaultCountryPack,
@@ -114,6 +115,7 @@ export interface AppDependencies {
   readonly monotonicNow?: () => number;
   readonly randomId?: () => string;
   readonly rateLimiter?: PilotRateLimiter;
+  readonly trustedProxyAddresses?: readonly string[];
   /** Lifetime of cached runtime integrations; 0 reads the store on every request. */
   readonly runtimeCacheTtlMs?: number;
 }
@@ -127,8 +129,14 @@ interface AuthenticatedRequest {
 }
 
 interface EmbedRuntime {
-  integration(id: string): Promise<RuntimeIntegration | null>;
+  integration(id: string, clientAddress: string): Promise<RuntimeIntegration | null>;
   config(id: string): Promise<RuntimeIntegrationConfig | null>;
+}
+
+class EmbedAdmissionError extends Error {
+  constructor(readonly decision: RateLimitDecision) {
+    super("Embed lookup admission exhausted");
+  }
 }
 
 interface RuntimeCache<Value> {
@@ -369,12 +377,19 @@ export function createApp(dependencies: AppDependencies = {}) {
   );
   const runtime: EmbedRuntime | null = integrationStore
     ? {
-        integration: (id) =>
-          runtimeIntegrations.get(id, () =>
-            integrationStore.getRuntimeIntegrationById
-              ? integrationStore.getRuntimeIntegrationById(id)
-              : integrationStore.getIntegrationById(id),
-          ),
+        integration: (id, clientAddress) =>
+          runtimeIntegrations.get(id, async () => {
+            // Cached records and callers sharing an in-flight load do not start store work.
+            const attempt = rateLimiter.beginEmbedAuthentication(clientAddress);
+            if (!attempt.allowed) throw new EmbedAdmissionError(attempt);
+            try {
+              return await (integrationStore.getRuntimeIntegrationById
+                ? integrationStore.getRuntimeIntegrationById(id)
+                : integrationStore.getIntegrationById(id));
+            } finally {
+              attempt.release();
+            }
+          }),
         config: (id) =>
           runtimeConfigs.get(id, () =>
             integrationStore.getRuntimeConfigById
@@ -394,6 +409,7 @@ export function createApp(dependencies: AppDependencies = {}) {
         ? createPostgresCheckoutEventStore(process.env.CHECKDROP_DATABASE_URL)
         : null;
   const rateLimiter = dependencies.rateLimiter ?? createPilotRateLimiter();
+  const clientAddress = createClientAddressResolver(dependencies.trustedProxyAddresses);
   const embedAsset = dependencies.embedAsset ?? loadEmbedAsset();
   const instanceConfig = dependencies.instanceConfig ?? readInstanceConfig();
   const adminAccountStore =
@@ -407,7 +423,14 @@ export function createApp(dependencies: AppDependencies = {}) {
     dependencies.embedSigningSecret ?? process.env.CHECKDROP_EMBED_SIGNING_SECRET ?? null;
   const authenticateValidation = (context: Context) =>
     measureRequestPhase(context, "auth", () =>
-      authenticateValidationRequest(context, pilotStore, runtime, embedSigningSecret, rateLimiter),
+      authenticateValidationRequest(
+        context,
+        pilotStore,
+        runtime,
+        embedSigningSecret,
+        rateLimiter,
+        clientAddress,
+      ),
     );
 
   app.use("*", requestId({ limitLength: 0 }));
@@ -420,6 +443,7 @@ export function createApp(dependencies: AppDependencies = {}) {
     registerAdminAuthRoutes(app, {
       store: adminAccountStore,
       adminOrigin: instanceConfig.publicAdminUrl,
+      clientAddress,
       setupCode:
         dependencies.adminSetupCode !== undefined
           ? dependencies.adminSetupCode
@@ -2075,6 +2099,7 @@ async function authenticateRequest(
   context: Context,
   pilotStore: PilotStore | null,
   rateLimiter: PilotRateLimiter,
+  clientAddress: string,
 ): Promise<AuthenticatedRequest | Response> {
   if (!pilotStore) {
     return problem(
@@ -2088,8 +2113,8 @@ async function authenticateRequest(
   const rawKey = context.req.header("X-Checkdrop-Key")?.trim() ?? "";
   const prefix = extractApiKeyPrefix(rawKey);
   if (!prefix) return unauthorized(context);
-  const authenticationLimit = rateLimiter.consumeAuthentication(prefix);
-  if (!authenticationLimit.allowed) return rateLimited(context, authenticationLimit);
+  const attempt = rateLimiter.beginAuthentication(clientAddress);
+  if (!attempt.allowed) return rateLimited(context, attempt);
 
   let apiKey: PilotApiKeyRecord | null;
   try {
@@ -2101,11 +2126,15 @@ async function authenticateRequest(
       "Internal API unavailable",
       "Pilot API-key verification is temporarily unavailable.",
     );
+  } finally {
+    attempt.release();
   }
 
   if (apiKey?.state !== "active" || !verifyApiKey(rawKey, apiKey.verifier)) {
     return unauthorized(context);
   }
+  const authenticationLimit = rateLimiter.consumeAuthentication(prefix);
+  if (!authenticationLimit.allowed) return rateLimited(context, authenticationLimit);
   return { apiKey, rawKey };
 }
 
@@ -2115,9 +2144,11 @@ async function authenticateValidationRequest(
   runtime: EmbedRuntime | null,
   embedSigningSecret: string | null,
   rateLimiter: PilotRateLimiter,
+  clientAddress: (context: Context) => string,
 ): Promise<AuthenticatedRequest | Response> {
   const siteKey = context.req.query("site")?.trim();
-  if (!siteKey) return authenticateRequest(context, pilotStore, rateLimiter);
+  if (!siteKey)
+    return authenticateRequest(context, pilotStore, rateLimiter, clientAddress(context));
   if (context.req.header("X-Checkdrop-Key")) {
     return problem(
       context,
@@ -2127,7 +2158,14 @@ async function authenticateValidationRequest(
     );
   }
   if (!EMBED_PATHS.has(context.req.path)) return unauthorized(context);
-  return authenticateEmbedRequest(context, siteKey, runtime, embedSigningSecret, rateLimiter);
+  return authenticateEmbedRequest(
+    context,
+    siteKey,
+    runtime,
+    embedSigningSecret,
+    rateLimiter,
+    clientAddress(context),
+  );
 }
 
 async function authenticateEmbedRequest(
@@ -2136,6 +2174,7 @@ async function authenticateEmbedRequest(
   runtime: EmbedRuntime | null,
   embedSigningSecret: string | null,
   rateLimiter: PilotRateLimiter,
+  clientAddress: string,
 ): Promise<AuthenticatedRequest | Response> {
   const match = /^cdp_site_([A-Za-z0-9-]{3,80})$/.exec(siteKey);
   if (!match?.[1]) return embedForbidden(context);
@@ -2150,8 +2189,15 @@ async function authenticateEmbedRequest(
 
   let integration: RuntimeIntegration | null;
   try {
-    integration = await runtime.integration(match[1]);
-  } catch {
+    integration = await runtime.integration(match[1], clientAddress);
+  } catch (error) {
+    if (error instanceof EmbedAdmissionError) {
+      // This rejection has no integration data or credentials; expose only its retry contract.
+      const origin = context.req.header("Origin")?.trim();
+      if (origin) context.header("Access-Control-Allow-Origin", origin);
+      context.header("Vary", "Origin");
+      return rateLimited(context, error.decision);
+    }
     return problem(
       context,
       503,

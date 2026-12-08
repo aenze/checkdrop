@@ -38,7 +38,9 @@ describe("integration onboarding", () => {
 
   it("supports one full-name field, ignored fields, and manual selector fallback", () => {
     expect(source).toContain('value: "full_name"');
-    expect(source).toContain('value: "off",\n    label: t("Nevalidovat", "Do not validate")');
+    expect(source.replaceAll("\r\n", "\n")).toContain(
+      'value: "off",\n    label: t("Nevalidovat", "Do not validate")',
+    );
     expect(source).toContain("Přidat pole ručně");
     expect(source).toContain("CSS selektor");
     expect(source).toContain("Kontrolovat i prázdnou hodnotu");

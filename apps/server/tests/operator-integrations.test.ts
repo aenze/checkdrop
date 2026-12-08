@@ -15,6 +15,8 @@ import { IntegrationVersionConflict } from "@checkdrop/db";
 import { describe, expect, it, vi } from "vitest";
 import { hashApiKey } from "../src/api-key.js";
 import { createApp } from "../src/app.js";
+import { FormScanError } from "../src/form-scanner.js";
+import { createPilotRateLimiter } from "../src/rate-limit.js";
 
 function memoryIntegrationStore(): IntegrationStore & {
   readonly scans: SaveFormScanInput[];
@@ -271,6 +273,111 @@ function memoryIntegrationStore(): IntegrationStore & {
 }
 
 describe("self-service integration operator API", () => {
+  it.each([
+    ["html_too_complex", 400],
+    ["scan_busy", 503],
+    ["scan_timeout", 503],
+  ] as const)(
+    "returns a typed %s problem with status %i on both scan routes",
+    async (code, status) => {
+      const store = memoryIntegrationStore();
+      const integration = await store.createIntegration({
+        id: "scan-shop",
+        projectRef: "project-a",
+        name: "Checkout",
+        clientName: "test/1",
+        environment: "test",
+        formUrl: "https://shop.example/checkout",
+        createdAt: new Date(0),
+      });
+      const app = createApp({
+        integrationStore: store,
+        operatorToken: "development-operator-token",
+        operatorProjectRef: "project-a",
+        scanForm: async () => {
+          throw new FormScanError(code, "Sken selhal.", "Scan failed.");
+        },
+      });
+      for (const suffix of ["scan", `forms/${integration.forms[0]?.id}/scan`]) {
+        const response = await app.request(`/v1/operator/integrations/scan-shop/${suffix}`, {
+          method: "POST",
+          body: "{}",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Checkdrop-Operator-Key": "development-operator-token",
+          },
+        });
+        expect(response.status).toBe(status);
+        expect(await response.json()).toMatchObject({ status, scan_code: code });
+      }
+      expect(store.scans.map((scan) => scan.errorCode)).toEqual([code, code]);
+    },
+  );
+
+  it("charges embed admission only for cache loads, including coalesced requests and OPTIONS", async () => {
+    const store = memoryIntegrationStore();
+    const createdAt = new Date("2026-01-01T00:00:00Z");
+    await store.createIntegration({
+      id: "cached-shop",
+      projectRef: "project-a",
+      name: "Checkout",
+      clientName: "test/1",
+      environment: "test",
+      formUrl: "https://shop.example/checkout",
+      createdAt,
+    });
+    const record = await store.getIntegrationById("cached-shop");
+    if (!record) throw new Error("Missing fixture");
+    const integration = {
+      ...record,
+      state: "shadow" as const,
+      forms: record.forms.map((form) => ({ ...form, state: "configured" as const })),
+      apiKeys: [
+        {
+          id: "runtime-key",
+          name: "Runtime",
+          keyPrefix: "cdp_abcdef123456",
+          environment: "test" as const,
+          state: "active" as const,
+          createdAt,
+          lastUsedAt: null,
+          revokedAt: null,
+        },
+      ],
+    };
+    const lookup = vi.spyOn(store, "getIntegrationById").mockResolvedValue(integration);
+    const limiter = createPilotRateLimiter({
+      now: () => 0,
+      clientAuthenticationLimit: 1,
+      maxConcurrentClientAuthentication: 1,
+    });
+    const admission = vi.spyOn(limiter, "beginEmbedAuthentication");
+    const app = createApp({
+      integrationStore: store,
+      rateLimiter: limiter,
+      embedSigningSecret: "development-signing-secret-at-least-32-characters",
+    });
+    const preflight = () =>
+      app.request("/v1/emails/validate?site=cdp_site_cached-shop", {
+        method: "OPTIONS",
+        headers: { Origin: "https://shop.example" },
+      });
+    const responses = await Promise.all(Array.from({ length: 12 }, preflight));
+    for (const response of responses) expect(response.status).toBe(204);
+    for (let index = 0; index < 601; index += 1) expect((await preflight()).status).toBe(204);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(admission).toHaveBeenCalledTimes(1);
+    expect(
+      (
+        await app.request("/v1/emails/validate?site=cdp_site_unknown-shop", {
+          method: "OPTIONS",
+          headers: { Origin: "https://shop.example" },
+        })
+      ).status,
+    ).toBe(429);
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
   it("does not expose a known integration ID belonging to another customer", async () => {
     const store = memoryIntegrationStore();
     await store.createIntegration({

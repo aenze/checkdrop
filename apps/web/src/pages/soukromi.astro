@@ -27,7 +27,7 @@ const logo = `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx
 <meta property="og:image:alt" content="Checkdrop opraví překlep v e-mailu přímo ve formuláři: jan.novak@gmial.com na jan.novak@gmail.com.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'%3E%3Ccircle cx='16' cy='16' r='13' stroke='%233d7bff' stroke-width='2.6'/%3E%3Cpath d='M10 16.5l4 4 8-9' stroke='%233d7bff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/frontpage/novy.css?v=20261118-6">
+<link rel="stylesheet" href="/frontpage/novy.css?v=20261125-2">
 <link rel="stylesheet" href="/frontpage/pravni.css?v=20261117-1">
 <SiteAnalytics />
 </head>
@@ -74,7 +74,7 @@ const logo = `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx
       <section id="role">
         <h2><span class="n">2.</span>Kdy jsme správcem</h2>
         <p>Kdo za údaje odpovídá, záleží na tom, jak se Checkdrop používá.</p>
-        <div class="table">
+        <div class="table" tabindex="0">
           <table>
             <thead><tr><th scope="col">Situace</th><th scope="col">Správce</th><th scope="col">Naše role</th></tr></thead>
             <tbody>
@@ -92,6 +92,7 @@ const logo = `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx
       <section id="poptavky">
         <h2><span class="n">3.</span>Poptávky a e-mail</h2>
         <p>Formulář poptávky na checkdrop.dev obsahuje jméno, e-mail, telefon, IČO nebo název firmy, adresu formuláře a zprávu. Po odeslání nám poptávka přijde e-mailem. Stejně zpracováváme zprávy na support@checkdrop.dev.</p>
+        <p>Formulář chrání Cloudflare Turnstile, který ověřuje, že poptávku posílá člověk, a ne automatický program. Zpracovává přitom IP adresu a technické údaje o prohlížeči. Bez ověření poptávku také přijmeme, jen ji označíme jako neověřenou.</p>
         <p>Formulář sám používá Checkdrop na naší instanci. Opraví překlep v e-mailu, sjednotí formát telefonu a po zadání IČO doplní firmu z ARES; do ARES posíláme jen IČO. Tyto kontroly ukládáme jako u každého klienta: šifrovaně v monitoru, 90&nbsp;dní.</p>
         <p>Skript formuláře si v prohlížeči pamatuje náhodný identifikátor relace a nastavení kontrol. Ukládá je jen pro otevřenou kartu; zavřením karty zmizí. Cookies nepoužívá.</p>
         <p><strong>Účel:</strong> odpovědět, připravit nabídku, uzavřít a plnit smlouvu. Se souhlasem také posílat novinky o Checkdropu.</p>
@@ -126,7 +127,7 @@ const logo = `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx
       <section id="prijemci">
         <h2><span class="n">7.</span>Příjemci</h2>
         <p>Údaje zpracovávají jen naši pověření lidé a tito dodavatelé, každý jen v rozsahu své služby:</p>
-        <div class="table">
+        <div class="table" tabindex="0">
           <table>
             <thead><tr><th scope="col">Dodavatel</th><th scope="col">Služba</th><th scope="col">Místo</th></tr></thead>
             <tbody>
@@ -147,7 +148,7 @@ const logo = `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx
 
       <section id="doba">
         <h2><span class="n">9.</span>Doba uchování</h2>
-        <div class="table">
+        <div class="table" tabindex="0">
           <table>
             <thead><tr><th scope="col">Údaje</th><th scope="col">Jak dlouho</th></tr></thead>
             <tbody>

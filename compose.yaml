@@ -59,6 +59,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: "8787"
+      CHECKDROP_TRUSTED_PROXY_IPS: ${CHECKDROP_TRUSTED_PROXY_IPS:-${CHECKDROP_WEB_PROXY_IP:-172.31.255.2}}
       CHECKDROP_RELEASE: ${CHECKDROP_VERSION}
       CHECKDROP_DATABASE_URL: *database-url
       # Both default to CHECKDROP_PUBLIC_URL; set them in .env only when the API that shops embed
@@ -91,8 +92,11 @@ services:
       retries: 12
       start_period: 10s
     networks:
-      - database
-      - edge
+      database: {}
+      edge: {}
+      # app starts first; a dynamic lease could otherwise take web's trusted .2 address.
+      proxy:
+        ipv4_address: ${CHECKDROP_APP_PROXY_IP:-172.31.255.3}
     tmpfs:
       - /tmp:size=16m,mode=1777
 
@@ -121,6 +125,8 @@ services:
       CHECKDROP_ADMIN_AUTH: ${CHECKDROP_ADMIN_AUTH:-password}
       CHECKDROP_PILOT_API_KEY: ${CHECKDROP_PILOT_API_KEY}
       CHECKDROP_OPERATOR_TOKEN: ${CHECKDROP_OPERATOR_TOKEN}
+      # Only set this when another trusted ingress proxy is in front of Caddy.
+      CHECKDROP_UPSTREAM_PROXY_IPS: ${CHECKDROP_UPSTREAM_PROXY_IPS:-127.0.0.1/32 ::1/128}
     ports:
       - "${CHECKDROP_HTTP_BIND:-80}:8080"
       - "${CHECKDROP_HTTPS_BIND:-443}:8443"
@@ -137,7 +143,8 @@ services:
       retries: 12
       start_period: 10s
     networks:
-      - edge
+      proxy:
+        ipv4_address: ${CHECKDROP_WEB_PROXY_IP:-172.31.255.2}
     read_only: true
     tmpfs:
       - /tmp:size=8m,mode=1777
@@ -156,3 +163,9 @@ networks:
   database:
     internal: true
   edge: {}
+  # Only app and web share this network. Keep its proxy identity independent of Docker's IP allocation.
+  proxy:
+    ipam:
+      config:
+        - subnet: ${CHECKDROP_PROXY_SUBNET:-172.31.255.0/29}
+          gateway: ${CHECKDROP_PROXY_GATEWAY:-172.31.255.1}

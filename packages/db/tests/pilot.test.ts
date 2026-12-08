@@ -127,7 +127,7 @@ describe("pilot persistence", () => {
     expect(cleanupCli).not.toMatch(/input_value|proposed_value|request_body/i);
     // Every installation runs the daily cleanup in its own jobs service.
     expect(jobs).toContain("cleanup-shadow-observations-cli.js");
-    expect(compose).toMatch(/\n  jobs:\n[\s\S]*command: \["node", "dist\/jobs.js"\]/);
+    expect(compose).toMatch(/\r?\n {2}jobs:\r?\n[\s\S]*command: \["node", "dist\/jobs.js"\]/);
   });
 
   it("allows masked address and company observations without widening retention", () => {

@@ -3,13 +3,20 @@
   src: url("fonts/inter-latin-ext-wght-normal.woff2");
   font-weight: 100 900;
   font-display: swap;
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+    U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
   font-family: Inter;
   src: url("fonts/inter-latin-wght-normal.woff2");
   font-weight: 100 900;
   font-display: swap;
-  unicode-range: U+0000-00FF;
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212,
+    U+2215, U+FEFF, U+FFFD;
 }
 :root {
   color-scheme: dark;
@@ -20,7 +27,7 @@
   --line-2: #2f3543;
   --text: #eef0f5;
   --muted: #98a0b3;
-  --dim: #6b7386;
+  --dim: #8992a5;
   --blue: #3d7bff;
   --blue-deep: #2a63e6;
   --blue-soft: rgba(61, 123, 255, 0.14);
@@ -83,7 +90,7 @@ h2 {
 .skip:focus {
   left: 16px;
   top: 16px;
-  background: var(--blue);
+  background: var(--blue-deep);
   color: #fff;
   padding: 8px 12px;
   border-radius: 8px;
@@ -108,11 +115,11 @@ h2 {
     border-color 0.15s;
 }
 .btn-blue {
-  background: var(--blue);
+  background: var(--blue-deep);
   color: #fff;
 }
 .btn-blue:hover {
-  background: var(--blue-deep);
+  background: #2458cc;
 }
 .btn-ghost {
   background: transparent;
@@ -424,7 +431,7 @@ h2 {
   flex-shrink: 0;
 }
 .suggest .use {
-  background: var(--blue);
+  background: var(--blue-deep);
   color: #fff;
   border: 0;
 }
@@ -1050,7 +1057,7 @@ h2 {
   padding: 4px 10px;
   border-radius: 6px;
   border: 1px solid var(--blue);
-  background: var(--blue);
+  background: var(--blue-deep);
   color: #fff;
   font-weight: 600;
 }
@@ -1115,6 +1122,9 @@ h2 {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
   .inquiry .checkdrop-field-assist,
   .inquiry .checkdrop-address-assist {
     animation: none;
@@ -1332,8 +1342,22 @@ h2 {
   }
 }
 @media (max-width: 380px) {
+  .nav .wrap {
+    gap: 6px;
+  }
+  .nav nav {
+    gap: 4px;
+  }
+  .nav .brand {
+    font-size: 15px;
+    gap: 4px;
+  }
+  .nav .brand svg {
+    width: 20px;
+    height: 20px;
+  }
   .nav .btn-sm {
-    padding-inline: 10px;
+    padding-inline: 8px;
   }
   .lang-switch {
     margin-left: 0;
@@ -1341,4 +1365,22 @@ h2 {
   .lang-switch a {
     padding: 6px 6px;
   }
+}
+
+/* Keep keyboard focus visible on controls whose base styles remove the native outline. */
+a:focus-visible,
+button:focus-visible,
+.frow input:focus-visible,
+.fix:focus-visible,
+.code:focus-visible,
+.table:focus-visible,
+.cta .inquiry input:focus-visible,
+.inquiry textarea:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
+
+/* The overlay fills a clipped video frame, so its focus ring must stay inside it. */
+.video-play:focus-visible {
+  outline-offset: -5px;
 }

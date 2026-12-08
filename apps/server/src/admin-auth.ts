@@ -2,31 +2,41 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "no
 import type { AdminAccountStore } from "@checkdrop/db";
 import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import {
+  AdminPasswordCapacityError,
+  createAdminWindowCounter,
+  createPasswordWorkLimiter,
+} from "./admin-auth-limits.js";
+import { clientAdmissionKey, createClientAddressResolver } from "./client-address.js";
 
 export const ADMIN_SESSION_COOKIE = "checkdrop_admin_session";
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const PASSWORD_MIN = 12;
 const PASSWORD_MAX = 256;
-const WINDOW_MS = 60_000;
 const FAILURES_PER_ACCOUNT = 5;
 const ATTEMPTS_PER_CLIENT = 20;
 /** Across all clients, so a distributed guess stays slow without letting one client lock it. */
 const FAILURES_PER_ACCOUNT_TOTAL = 50;
 const MAX_BODY_BYTES = 4_096;
 const SCRYPT = { N: 2 ** 15, r: 8, p: 1, keylen: 64, maxmem: 64 * 1024 * 1024 } as const;
+const passwordWork = createPasswordWorkLimiter(8);
+let sharedDummyHash: Promise<string> | undefined;
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 function derive(password: string, salt: Buffer): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    scrypt(
-      password,
-      salt,
-      SCRYPT.keylen,
-      { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p, maxmem: SCRYPT.maxmem },
-      (error, key) => (error ? reject(error) : resolve(key)),
-    );
-  });
+  return passwordWork(
+    () =>
+      new Promise((resolve, reject) => {
+        scrypt(
+          password,
+          salt,
+          SCRYPT.keylen,
+          { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p, maxmem: SCRYPT.maxmem },
+          (error, key) => (error ? reject(error) : resolve(key)),
+        );
+      }),
+  );
 }
 
 /** scrypt$<log2 N>$<r>$<p>$<salt>$<hash>, both base64url. */
@@ -72,29 +82,6 @@ export function normalizeAdminEmail(value: unknown): string | null {
   return email.length <= 320 && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) ? email : null;
 }
 
-/** Counts per key inside a fixed window; process-local, which suits one server per installation. */
-function windowCounter(limit: number) {
-  const entries = new Map<string, { count: number; resetAt: number }>();
-  return {
-    blocked(key: string, now: number) {
-      const entry = entries.get(key);
-      return Boolean(entry && entry.resetAt > now && entry.count >= limit);
-    },
-    add(key: string, now: number) {
-      const entry = entries.get(key);
-      if (!entry || entry.resetAt <= now) entries.set(key, { count: 1, resetAt: now + WINDOW_MS });
-      else entry.count += 1;
-      if (entries.size > 10_000) {
-        for (const [candidate, value] of entries)
-          if (value.resetAt <= now) entries.delete(candidate);
-      }
-    },
-    clear(key: string) {
-      entries.delete(key);
-    },
-  };
-}
-
 export interface AdminAuthOptions {
   readonly store: AdminAccountStore;
   /** Origin of the administration; state-changing requests must come from it. */
@@ -102,6 +89,7 @@ export interface AdminAuthOptions {
   /** One-time code printed by the installer; it only works while no account exists. */
   readonly setupCode: string | null;
   readonly now?: () => Date;
+  readonly clientAddress?: (context: Context) => string;
 }
 
 /**
@@ -111,12 +99,22 @@ export interface AdminAuthOptions {
  */
 export function registerAdminAuthRoutes(app: Hono, options: AdminAuthOptions) {
   const now = options.now ?? (() => new Date());
-  const accountFailures = windowCounter(FAILURES_PER_ACCOUNT);
-  const accountFailuresTotal = windowCounter(FAILURES_PER_ACCOUNT_TOTAL);
-  const clientAttempts = windowCounter(ATTEMPTS_PER_CLIENT);
+  // Clients and typed e-mails are chosen by whoever signs in, so a full pool lets new keys through
+  // instead of locking everyone out. The per-account total counts every typed e-mail the same way,
+  // so its answers do not reveal which accounts exist; at capacity only existing accounts are still
+  // tracked, so their total always applies. scrypt work stays capped as well.
+  const accountFailures = createAdminWindowCounter(FAILURES_PER_ACCOUNT, 10_000, "skip");
+  const accountFailuresTotal = createAdminWindowCounter(FAILURES_PER_ACCOUNT_TOTAL, 10_000, "skip");
+  const clientAttempts = createAdminWindowCounter(ATTEMPTS_PER_CLIENT, 10_000, "skip");
   const secure = options.adminOrigin.startsWith("https://");
   // Unknown accounts still cost one scrypt run, so timing does not reveal which e-mails exist.
-  const dummyHash = hashAdminPassword(randomBytes(24).toString("base64url"));
+  const dummyHash = () => {
+    sharedDummyHash ??= hashAdminPassword(randomBytes(24).toString("base64url")).catch((error) => {
+      sharedDummyHash = undefined;
+      throw error;
+    });
+    return sharedDummyHash;
+  };
   const setupDigest = options.setupCode?.trim()
     ? createHash("sha256").update(options.setupCode.trim()).digest()
     : null;
@@ -124,8 +122,8 @@ export function registerAdminAuthRoutes(app: Hono, options: AdminAuthOptions) {
   const fail = (context: Context, status: 400 | 401 | 403 | 409 | 415 | 429, code: string) =>
     context.json({ error: code }, status, { "Cache-Control": "no-store" });
 
-  const clientKey = (context: Context) =>
-    context.req.header("X-Forwarded-For")?.split(",")[0]?.trim() || "direct";
+  const resolveClient = options.clientAddress ?? createClientAddressResolver();
+  const clientKey = (context: Context) => clientAdmissionKey(resolveClient(context));
 
   async function readSession(context: Context) {
     const token = getCookie(context, ADMIN_SESSION_COOKIE);
@@ -216,10 +214,18 @@ export function registerAdminAuthRoutes(app: Hono, options: AdminAuthOptions) {
     if (!email) return fail(context, 400, "invalid_email");
     const problem = adminPasswordProblem(body.password);
     if (problem) return fail(context, 400, problem);
+    let passwordHash: string;
+    try {
+      passwordHash = await hashAdminPassword(body.password as string);
+    } catch (error) {
+      if (error instanceof AdminPasswordCapacityError)
+        return fail(context, 429, "too_many_attempts");
+      throw error;
+    }
     const user = {
       id: randomUUID(),
       email,
-      passwordHash: await hashAdminPassword(body.password as string),
+      passwordHash,
     };
     if (!(await options.store.createFirstUser(user))) return fail(context, 409, "already_set_up");
     clientAttempts.clear(client);
@@ -231,29 +237,47 @@ export function registerAdminAuthRoutes(app: Hono, options: AdminAuthOptions) {
     const foreign = rejectForeign(context);
     if (foreign) return foreign;
     const client = clientKey(context);
-    const started = now().getTime();
     const body = await readBody(context);
+    // Read after the body, so a slowly sent body cannot start the attempt in an expired window.
+    const started = now().getTime();
     const email = normalizeAdminEmail(body?.email);
-    const accountTotal = `account:${email ?? "invalid"}`;
+    const accountName = `account:${email ?? "invalid"}`;
     // Per account and client, so a stranger who knows the e-mail cannot lock the owner out.
-    const account = `${accountTotal}:${client}`;
+    const account = `${accountName}:${client}`;
     // Refused before any password check, so guessing stays cheap for us and slow for them.
-    if (
-      clientAttempts.blocked(client, started) ||
-      accountFailures.blocked(account, started) ||
-      accountFailuresTotal.blocked(accountTotal, started)
-    )
+    if (clientAttempts.blocked(client, started) || accountFailures.blocked(account, started))
       return fail(context, 429, "too_many_attempts");
     clientAttempts.add(client, started);
     // Counted before the slow check, so parallel requests cannot all pass the limit.
     accountFailures.add(account, started);
-    accountFailuresTotal.add(accountTotal, started);
     const password = typeof body?.password === "string" ? body.password : "";
     const user = email ? await options.store.findUserByEmail(email) : null;
-    const valid =
-      user && password.length <= PASSWORD_MAX
-        ? await verifyAdminPassword(password, user.passwordHash)
-        : (await verifyAdminPassword(password.slice(0, PASSWORD_MAX), await dummyHash), false);
+    // Checked and charged in one synchronous step after the lookup, so parallel requests cannot all
+    // pass. Known and unknown e-mails share the same rule and only an existing account is forced in
+    // when the pool is full.
+    const checked = now().getTime();
+    if (accountFailuresTotal.blocked(accountName, checked)) {
+      accountFailures.undo(account, started);
+      return fail(context, 429, "too_many_attempts");
+    }
+    accountFailuresTotal.add(accountName, checked, user !== null);
+    let valid: boolean;
+    try {
+      if (user && password.length <= PASSWORD_MAX) {
+        valid = await verifyAdminPassword(password, user.passwordHash);
+      } else {
+        await verifyAdminPassword(password.slice(0, PASSWORD_MAX), await dummyHash());
+        valid = false;
+      }
+    } catch (error) {
+      if (error instanceof AdminPasswordCapacityError) {
+        // The password was never checked, so this attempt does not count against the account.
+        accountFailures.undo(account, started);
+        accountFailuresTotal.undo(accountName, checked);
+        return fail(context, 429, "too_many_attempts");
+      }
+      throw error;
+    }
     if (!user || !valid) return fail(context, 401, "invalid_credentials");
     accountFailures.clear(account);
     await startSession(context, user.id);

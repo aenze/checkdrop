@@ -26,6 +26,7 @@ The installer writes them. After editing `.env` by hand, run `./checkdrop apply`
 | `CHECKDROP_PUBLIC_API_URL`, `CHECKDROP_PUBLIC_ADMIN_URL` | Optional. Only when the API that shops embed and the administration use different public addresses; both default to `CHECKDROP_PUBLIC_URL`                                     |
 | `CHECKDROP_SITE_ADDRESS`                                 | What Caddy serves: the domain (automatic HTTPS), `http://localhost`, or `:8080` behind another proxy                                                                           |
 | `CHECKDROP_HTTP_BIND`, `CHECKDROP_HTTPS_BIND`            | Host ports, `80` and `443` by default                                                                                                                                          |
+| `CHECKDROP_UPSTREAM_PROXY_IPS`                           | Only behind another proxy: its address as the web container sees it, e.g. `172.31.255.1/32` (see below)                                                                        |
 | `CHECKDROP_AUTO_UPDATE`                                  | `true` (default) or `false`                                                                                                                                                    |
 | `CHECKDROP_VERSION`                                      | Installed release; changed by `./checkdrop update`                                                                                                                             |
 | `CHECKDROP_JOBS_TIME`                                    | Daily jobs time in UTC, `03:35` by default                                                                                                                                     |
@@ -88,6 +89,17 @@ is left out of backups; the jobs service downloads it again after a restore.
 Set `CHECKDROP_SITE_ADDRESS=:8080`, `CHECKDROP_HTTP_BIND=127.0.0.1:8080` and
 `CHECKDROP_PUBLIC_URL=https://<public name>`, then let your proxy terminate TLS and forward to
 `127.0.0.1:8080` with the original `Host` header.
+
+Your proxy reaches the web container through the gateway of its `proxy` network, `172.31.255.1` by
+default, not through `127.0.0.1`. Set `CHECKDROP_UPSTREAM_PROXY_IPS=172.31.255.1/32` and have the
+proxy replace `X-Forwarded-For` with the visitor's address (behind Cloudflare with nginx:
+`proxy_set_header X-Forwarded-For $http_cf_connecting_ip;`). Without it every visitor shares the
+proxy's address in rate limits. Make sure nothing but your proxy can reach the published port.
+
+The `proxy` network uses `172.31.255.0/29`. If that range is taken on the host (`docker network
+inspect`, `ip route`), set `CHECKDROP_PROXY_SUBNET`, `CHECKDROP_PROXY_GATEWAY`,
+`CHECKDROP_WEB_PROXY_IP` and `CHECKDROP_APP_PROXY_IP` together, and the gateway in
+`CHECKDROP_UPSTREAM_PROXY_IPS`.
 
 ## Resources
 

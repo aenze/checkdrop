@@ -3,6 +3,28 @@
 Every release lists what changed for people running Checkdrop and whether it contains database
 migrations. Installations update automatically; migrations run before the new server starts.
 
+## 0.1.9 — 2026-12-06
+
+- **Behind another proxy, set its address.** The web and server containers now share a dedicated
+  `proxy` network with fixed addresses (`172.31.255.0/29`), so only the web container is trusted to
+  pass on the visitor's address. An installation behind nginx or another proxy on the host must set
+  `CHECKDROP_UPSTREAM_PROXY_IPS=172.31.255.1/32` in `.env`; otherwise all visitors share one
+  address in rate limits. Installations that serve the domain directly need no change. If the range
+  is taken on the host, the update rolls back; see "Behind another proxy" in
+  `docs/self-hosting.md`.
+- **Rate limits cannot be used to block valid shops.** Invalid or unknown API keys no longer use up
+  the budget of verified clients. Each IPv4 address or IPv6 /64 gets at most 600 authentication
+  attempts a minute and limited parallel key lookups; a flood of new addresses lets newcomers
+  through instead of locking everyone out.
+- **Administrator sign-in.** At most 8 passwords are checked at once (429 beyond that), failures are
+  limited per account and client and per account in total, and the answers do not reveal whether
+  an e-mail has an account. An attempt refused for capacity does not count against the account.
+- **Form scanner.** Pages read when connecting a shop's form are parsed in a separate worker with
+  time, size and depth limits, and every redirect is checked against private addresses again.
+- Dependencies updated (Hono, Astro, jose, libphonenumber-js and others); `pnpm audit` reports no
+  high or critical findings.
+- Migrations: none.
+
 ## 0.1.8 — 2026-11-25
 
 - **Village addresses without streets.** A street field can be set to "Doplňovat obec u adres bez

@@ -7,7 +7,10 @@ const origin = "https://checks.example.com";
 const setupCode = "setup-code-1234567890";
 const password = "correct horse battery staple";
 
-function instance(mode: "password" | "external" = "password") {
+function instance(
+  mode: "password" | "external" = "password",
+  trustedProxyAddresses: string[] = [],
+) {
   const store = createMemoryAdminAccountStore();
   let clock = new Date("2026-11-12T10:00:00.000Z");
   const app = createApp({
@@ -20,13 +23,23 @@ function instance(mode: "password" | "external" = "password") {
     adminSetupCode: setupCode,
     instanceConfig: { publicApiUrl: origin, publicAdminUrl: origin, adminAuthMode: mode },
     now: () => clock,
+    trustedProxyAddresses,
   });
-  const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
-    app.request(path, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Origin: origin, ...headers },
-      body: JSON.stringify(body),
-    });
+  const post = (
+    path: string,
+    body: unknown,
+    headers: Record<string, string> = {},
+    peer = "192.0.2.1",
+  ) =>
+    app.request(
+      path,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: origin, ...headers },
+        body: JSON.stringify(body),
+      },
+      { incoming: { socket: { remoteAddress: peer } } },
+    );
   const cookieOf = (response: Response) => response.headers.get("Set-Cookie")?.split(";")[0] ?? "";
   const verify = (uri: string, cookie = "") =>
     app.request("/v1/admin/auth/verify", {
@@ -230,13 +243,94 @@ describe("administrator sign-in", () => {
         "/v1/admin/auth/sign-in",
         { email: "admin@example.com", password: `guess ${attempt} xxxxxxxx` },
         { "X-Forwarded-For": "203.0.113.9" },
+        "203.0.113.9",
       );
     const owner = await t.post(
       "/v1/admin/auth/sign-in",
       { email: "admin@example.com", password },
       { "X-Forwarded-For": "198.51.100.4" },
+      "198.51.100.4",
     );
     expect(owner.status).toBe(200);
+  });
+
+  it("applies the per-account total to known and unknown e-mails alike", async () => {
+    const t = instance();
+    await t.setup();
+    const statuses = async (email: string) => {
+      const seen: number[] = [];
+      for (let attempt = 0; attempt < 51; attempt += 1) {
+        const peer = `203.0.113.${Math.floor(attempt / 5) + 1}`;
+        const response = await t.post(
+          "/v1/admin/auth/sign-in",
+          { email, password: "wrong password" },
+          {},
+          peer,
+        );
+        seen.push(response.status);
+      }
+      return seen;
+    };
+    const known = await statuses("admin@example.com");
+    const unknown = await statuses("nobody@example.com");
+    expect(known).toEqual(unknown);
+    expect(known.at(-1)).toBe(429);
+    expect(known.slice(0, 50).every((status) => status === 401)).toBe(true);
+  }, 60_000);
+
+  it("ignores forged forwarding headers for setup and sign-in limits", async () => {
+    const setup = instance();
+    for (let attempt = 0; attempt < 21; attempt += 1) {
+      const response = await setup.post(
+        "/v1/admin/auth/setup",
+        { setup_code: "wrong" },
+        {
+          "X-Forwarded-For": `198.51.100.${attempt}`,
+        },
+      );
+      expect(response.status).toBe(attempt < 20 ? 401 : 429);
+    }
+    const login = instance();
+    await login.setup();
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const response = await login.post(
+        "/v1/admin/auth/sign-in",
+        {
+          email: "admin@example.com",
+          password: "wrong password",
+        },
+        { "X-Forwarded-For": `198.51.100.${attempt}` },
+      );
+      expect(response.status).toBe(attempt < 5 ? 401 : 429);
+    }
+  });
+
+  it("keeps clients behind a trusted proxy separate and ignores a forged leftmost hop", async () => {
+    const t = instance("password", ["192.0.2.1"]);
+    await t.setup();
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const response = await t.post(
+        "/v1/admin/auth/sign-in",
+        {
+          email: "admin@example.com",
+          password: "wrong password",
+        },
+        { "X-Forwarded-For": `198.51.100.${attempt}, 203.0.113.9` },
+      );
+      expect(response.status).toBe(attempt < 5 ? 401 : 429);
+    }
+    expect(
+      (
+        await t.post(
+          "/v1/admin/auth/sign-in",
+          {
+            email: "admin@example.com",
+            password,
+          },
+          { "X-Forwarded-For": "198.51.100.4" },
+        )
+      ).status,
+    ).toBe(200);
   });
 
   it("refuses an oversized request body without reading it", async () => {

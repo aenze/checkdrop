@@ -639,7 +639,7 @@ export function registerOperatorIntegrationRoutes(
       });
       return operatorProblem(
         context,
-        400,
+        code === "scan_busy" || code === "scan_timeout" ? 503 : 400,
         error instanceof FormScanError
           ? msg(context, error.cs, error.en)
           : msg(context, "Sken formuláře selhal.", "The form scan failed."),
@@ -902,7 +902,7 @@ export function registerOperatorIntegrationRoutes(
       });
       return operatorProblem(
         context,
-        400,
+        code === "scan_busy" || code === "scan_timeout" ? 503 : 400,
         error instanceof FormScanError
           ? msg(context, error.cs, error.en)
           : msg(context, "Sken formuláře selhal.", "The form scan failed."),

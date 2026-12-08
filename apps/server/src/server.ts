@@ -20,6 +20,10 @@ serve(
   {
     fetch: createApp({
       instanceConfig,
+      trustedProxyAddresses: (process.env.CHECKDROP_TRUSTED_PROXY_IPS ?? "")
+        .split(",")
+        .map((address) => address.trim())
+        .filter(Boolean),
       ...(customerAuthorizer ? { customerAuthorizer } : {}),
       onRequestTiming: (timing) => {
         process.stdout.write(`${JSON.stringify({ event: "request_timing", ...timing })}\n`);

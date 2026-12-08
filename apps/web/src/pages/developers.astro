@@ -56,7 +56,7 @@ const logo = `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx
 <meta property="og:image:alt" content="Checkdrop fixes an e-mail typo right in the form: jan.novak@gmial.com to jan.novak@gmail.com.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'%3E%3Ccircle cx='16' cy='16' r='13' stroke='%233d7bff' stroke-width='2.6'/%3E%3Cpath d='M10 16.5l4 4 8-9' stroke='%233d7bff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/frontpage/novy.css?v=20261118-6">
+<link rel="stylesheet" href="/frontpage/novy.css?v=20261125-2">
 <style>
   .dev { padding: 80px 0 40px; max-width: 760px; }
   .dev h1 { font-size: clamp(36px, 4vw, 56px); line-height: 1.04; }
@@ -94,6 +94,7 @@ const logo = `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx
   .dev-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 32px; }
   .blk p.aside { margin-top: 20px; font-size: 14px; color: var(--dim); }
   @media (max-width: 640px) {
+    .note code, .blk p code, .setup-steps code, .spec code { white-space: normal; overflow-wrap: anywhere; }
     .ep, .spec { grid-template-columns: 1fr; gap: 4px 0; }
     .ep span, .spec dd { margin-bottom: 10px; }
     .setup-steps li { grid-template-columns: 24px minmax(0, 1fr); }
@@ -115,7 +116,7 @@ const logo = `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx
       <a href="/developers/" style="color:var(--text)">Developers</a>
       <a class="nav-login" href="https://app.checkdrop.dev/integrations" aria-label="Client login"><span class="full">Client login</span><span class="short"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="7" r="3.2" stroke="currentColor" stroke-width="1.6"/><path d="M4 16.5c.8-2.8 3.1-4 6-4s5.2 1.2 6 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span></a>
       <a class="btn btn-blue btn-sm" href="/#contact"><span class="full">Get Checkdrop</span><span class="short">Inquiry</span></a>
-      <div class="lang-switch" aria-label="Language / Jazyk"><a href="/developers/" class="on" aria-current="page" lang="en" hreflang="en">EN</a><a href="/cs/vyvojari/" lang="cs" hreflang="cs">CS</a></div>
+      <div class="lang-switch" role="group" aria-label="Language / Jazyk"><a href="/developers/" class="on" aria-current="page" lang="en" hreflang="en">EN</a><a href="/cs/vyvojari/" lang="cs" hreflang="cs">CS</a></div>
     </nav>
   </div>
 </header>
@@ -124,7 +125,7 @@ const logo = `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx
   <section class="dev">
     <h1>One line in your form.</h1>
     <p class="lead">The script finds the fields in your form and starts in silent mode. It changes nothing until you switch a field on in the admin.</p>
-    <pre class="code">&lt;script async src=<span class="s">"https://api.checkdrop.dev/v1/embed.js"</span>
+    <pre class="code" tabindex="0">&lt;script async src=<span class="s">"https://api.checkdrop.dev/v1/embed.js"</span>
         data-checkdrop-site=<span class="s">"cdp_site_…"</span>&gt;&lt;/script&gt;</pre>
     <p class="note">Copy the whole line, including the site key <code>cdp_site_…</code>, from the admin: <strong>Connections → Add website</strong>, then after mapping the fields, the step <strong>Add one line to your shop</strong>. It goes into the shared footer before <code>&lt;/body&gt;</code>. The site key is public and only works from the domain you entered for the website. On your own installation, your domain replaces <code>api.checkdrop.dev</code>. If the shop uses CSP, allow that domain for both <code>script-src</code> and <code>connect-src</code>.</p>
   </section>
@@ -132,7 +133,7 @@ const logo = `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx
   <section class="blk" id="api">
     <h2>Or the API.</h2>
     <p>For checks from your own server, for example when importing orders. Send the API key in the <code>X-Checkdrop-Key</code> header and never put it in the browser.</p>
-    <pre class="code">POST https://checks.example.com/v1/emails/validate
+    <pre class="code" tabindex="0">POST https://checks.example.com/v1/emails/validate
 X-Checkdrop-Key: cdp_…
 Content-Type: application/json
 

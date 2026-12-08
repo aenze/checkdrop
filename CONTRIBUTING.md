@@ -18,6 +18,14 @@ pnpm run ci          # format, lint, types, tests, build
 ./checkdrop install --local   # the whole installation on http://localhost:8080 (needs Docker)
 ```
 
+The Astro development server binds to `127.0.0.1`. If a development operator token or pilot key
+is configured, dev also rejects non-loopback peers before the credential proxy, including
+when `--host` overrides the bind address. Credential-bearing preview refuses a non-loopback
+bind at startup through an Astro integration; Astro preview does not run user Vite plugins.
+Use separate development credentials;
+never point this unauthenticated local proxy at production with production tokens. Shared
+administration access belongs behind the installation's authenticated web server.
+
 ## Rules
 
 - Change the OpenAPI contract in `packages/contracts` with any public API change.

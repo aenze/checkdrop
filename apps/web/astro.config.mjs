@@ -1,4 +1,5 @@
 import { readdir, rm } from "node:fs/promises";
+import { isIP } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@astrojs/react";
@@ -82,14 +83,63 @@ const proxy = {
     : {}),
 };
 
+// A CLI --host override must not expose server-side development credentials to the LAN.
+function isLoopbackAddress(address) {
+  if (typeof address !== "string") return false;
+  const peer = address.replace(/^::ffff:/i, "");
+  return peer === "::1" || (isIP(peer) === 4 && peer.startsWith("127."));
+}
+
+function protectDevelopmentProxy() {
+  const install = (server) => {
+    server.middlewares.use((request, response, next) => {
+      if (isLoopbackAddress(request.socket.remoteAddress)) {
+        next();
+        return;
+      }
+      response.statusCode = 403;
+      response.end("The development proxy is available only on loopback.");
+    });
+  };
+  return {
+    name: "checkdrop-local-development-proxy",
+    configureServer: install,
+  };
+}
+
+// Astro preview drops user Vite plugins but inherits server.proxy. Refuse a network bind
+// in Astro's own lifecycle, before it starts the credential-bearing preview server.
+function protectCredentialPreview() {
+  let preview = false;
+  return {
+    name: "checkdrop-local-credential-preview",
+    hooks: {
+      "astro:config:setup": ({ command }) => {
+        preview = command === "preview";
+      },
+      "astro:config:done": ({ config }) => {
+        const host = config.server.host;
+        if (preview && host !== false && host !== "localhost" && !isLoopbackAddress(host)) {
+          throw new Error("The credential-bearing preview is available only on loopback.");
+        }
+      },
+    },
+  };
+}
+
 export default defineConfig({
-  integrations: [react(), buildTarget()],
+  integrations: [
+    react(),
+    buildTarget(),
+    ...(Object.keys(proxy).length > 0 ? [protectCredentialPreview()] : []),
+  ],
   output: "static",
   server: {
-    host: "0.0.0.0",
+    host: "127.0.0.1",
     port: 4321,
   },
   vite: {
+    plugins: Object.keys(proxy).length > 0 ? [protectDevelopmentProxy()] : [],
     server: {
       allowedHosts: ["localhost", "127.0.0.1", "terminal.local"],
       proxy: Object.keys(proxy).length > 0 ? proxy : undefined,

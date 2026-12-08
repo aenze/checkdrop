@@ -5,7 +5,7 @@
 interface Props {
   lang: "cs" | "en";
 }
-const { lang } = Astro.props;
+const { lang }: Props = Astro.props;
 const siteKey = import.meta.env.PUBLIC_CHECKDROP_INQUIRY_SITE ?? "";
 // biome-ignore lint/correctness/noUnusedVariables: Rendered by the Astro template.
 const checkdropSite = /^cdp_site_[A-Za-z0-9-]{8,80}$/.test(siteKey) ? siteKey : "";
@@ -61,6 +61,11 @@ const copy = {
       "Send me occasional e-mails with Checkdrop news. I can withdraw at any time through the link in each e-mail or at support@checkdrop.dev.",
   },
 }[lang];
+// Turnstile widget "AENZE website contact" (domains include checkdrop.dev and www.checkdrop.dev).
+// The forms gateway verifies the token with the matching secret; without a token the inquiry is still
+// stored, only marked as unverified.
+// biome-ignore lint/correctness/noUnusedVariables: Rendered by the Astro template.
+const turnstileSiteKey = "0x4AAAAAAElEWjABBXMYiIHo";
 // biome-ignore lint/correctness/noUnusedVariables: Rendered by the Astro template.
 const messages = JSON.stringify({
   sending: copy.sending,
@@ -92,6 +97,7 @@ const messages = JSON.stringify({
     <div class="field wide"><label for="inquiry-message">{copy.message}</label><textarea id="inquiry-message" name="message" rows="3" maxlength="4000"></textarea></div>
   </div>
   <label class="inquiry-consent"><input type="checkbox" name="newsletter" value="ano"><span>{copy.newsletter}</span></label>
+  <div class="cf-turnstile" data-sitekey={turnstileSiteKey} data-appearance="interaction-only" data-language={lang} data-response-field-name="cf-turnstile-response"></div>
   <div class="inquiry-foot">
     <button class="btn btn-blue" type="submit">{copy.submit}</button>
     <p class="inquiry-status" role="status" aria-live="polite"></p>
@@ -104,14 +110,20 @@ const messages = JSON.stringify({
   if (!form) return;
   // Checkdrop for this form loads after the page itself: when a visitor gets near the form or
   // touches it, and in any case a few seconds after the page has loaded.
+  // Turnstile loads the same way, so it does not slow down the page itself.
   const key = form.dataset.checkdropKey;
-  if (key) {
+  {
     let loaded = false;
     let observer = null;
     const load = () => {
       if (loaded) return;
       loaded = true;
       if (observer) observer.disconnect();
+      const turnstile = document.createElement("script");
+      turnstile.src = "https://challenges.cloudflare.com/turnstile/v0/api.js";
+      turnstile.async = true;
+      document.head.append(turnstile);
+      if (!key) return;
       const script = document.createElement("script");
       script.src = "https://api.checkdrop.dev/v1/embed.js";
       script.async = true;
@@ -132,6 +144,8 @@ const messages = JSON.stringify({
     else window.addEventListener("load", later, { once: true });
   }
   const text = JSON.parse(form.dataset.messages);
+  const GATEWAY = "https://forms.aenze.com/s/checkdrop/poptavka";
+  let submissionId = crypto.randomUUID(); // stejné ID při opakování, brána poptávku nezdvojí
   const status = form.querySelector(".inquiry-status");
   const button = form.querySelector("button[type=submit]");
   form.elements.started.value = String(Date.now());
@@ -141,15 +155,57 @@ const messages = JSON.stringify({
   };
   const result = new URLSearchParams(location.search).get("poptavka");
   if (result) show(result, result === "ok");
+  // Turnstile token: wait a moment if the check is still running. Without a token the gateway still
+  // stores the inquiry (as unverified), so a failed check never loses it.
+  const tokenField = () => form.querySelector('input[name="cf-turnstile-response"]');
+  const waitForToken = async () => {
+    const until = Date.now() + 5000;
+    while (Date.now() < until) {
+      const value = tokenField()?.value;
+      if (value) return value;
+      if (!window.turnstile) break;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    return tokenField()?.value || "";
+  };
+  // A token is single use: after every attempt get a new one, so a second attempt is verified too.
+  const resetTurnstile = () => {
+    try {
+      window.turnstile?.reset(form.querySelector(".cf-turnstile"));
+    } catch {
+      // The widget may still be loading.
+    }
+  };
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const data = Object.fromEntries(new FormData(form));
+    const { "cf-turnstile-response": _token, ...data } = Object.fromEntries(new FormData(form));
     if (!form.elements.email.checkValidity() || !data.email) return show("email");
     if (!data.shop_url && !data.message) return show("empty");
     button.disabled = true;
     button.textContent = text.sending;
     status.textContent = "";
     try {
+      // Formulářová brána forms.aenze.com: poptávka se vždy uloží. Při výpadku brány (5xx, síť) jde starou
+      // cestou /poptavka, která týden zůstává jako záloha.
+      const token = await waitForToken();
+      const { website, started, ...pole } = data;
+      const gateway = await fetch(GATEWAY, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: submissionId, turnstile: token, stranka: location.href, pole: { ...pole, fg_hp: website || "" } }),
+      }).catch(() => null);
+      if (gateway && gateway.status < 500) {
+        const answer = await gateway.json().catch(() => ({}));
+        if (gateway.ok && answer.potvrzenka) {
+          form.reset();
+          form.elements.started.value = String(Date.now());
+          submissionId = crypto.randomUUID();
+          show("ok", true);
+        } else {
+          show("invalid");
+        }
+        return;
+      }
       const response = await fetch(form.action, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -166,6 +222,7 @@ const messages = JSON.stringify({
     } catch {
       show("error");
     } finally {
+      resetTurnstile();
       button.disabled = false;
       button.textContent = text.submit;
     }

@@ -127,6 +127,11 @@ describe.each(variants)("hosted script network behaviour (%s script)", (_variant
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(f.calls("/v1/emails/validate")).toHaveLength(1);
     expect(f.window.document.querySelector(".checkdrop-field-assist")).toBeNull();
+    const submit = new f.window.SubmitEvent("submit", { bubbles: true, cancelable: true });
+    const form = f.window.document.querySelector("#order");
+    if (!form) throw new Error("Missing checkout form");
+    expect(form.dispatchEvent(submit)).toBe(true);
+    expect(submit.defaultPrevented).toBe(false);
     offset = 31_000;
     f.check("eva@example.cz");
     await vi.waitFor(() => expect(f.calls("/v1/emails/validate")).toHaveLength(2));
