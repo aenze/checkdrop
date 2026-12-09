@@ -253,6 +253,9 @@ export function MappingRow({
                 <option value="alternate_shipping_enabled=true">
                   {t("Při jiné doručovací adrese", "With a different delivery address")}
                 </option>
+                <option value="shipping_address_filled=false">
+                  {t("Bez vyplněné doručovací adresy", "Without a filled-in delivery address")}
+                </option>
                 <option value="profile_details_enabled=true&customer_type=company">
                   {t("Po rozbalení a jen na firmu", "After expanding, company only")}
                 </option>

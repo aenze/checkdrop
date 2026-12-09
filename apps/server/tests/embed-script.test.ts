@@ -107,6 +107,7 @@ describe("hosted checkout script", () => {
     expect(CHECKDROP_EMBED_SCRIPT).toContain("applyCompanyData");
     expect(CHECKDROP_EMBED_SCRIPT).toContain("findExactField");
     expect(CHECKDROP_EMBED_SCRIPT).toContain("alternate_shipping_enabled=true");
+    expect(CHECKDROP_EMBED_SCRIPT).toContain("shipping_address_filled=false");
     expect(CHECKDROP_EMBED_SCRIPT).toContain("profile_details_enabled=true");
     expect(CHECKDROP_EMBED_SCRIPT).toContain("!splitNameReady(field, fields)");
     expect(CHECKDROP_EMBED_SCRIPT).toContain("clearRelatedNamePrompts(field, fields)");

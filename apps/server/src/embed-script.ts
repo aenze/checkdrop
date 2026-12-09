@@ -2938,7 +2938,26 @@ function checkdropEmbedRuntime(
     if (condition === "alternate_shipping_enabled=true") {
       return booleanFieldEnabled(fields, "alternate_shipping_enabled");
     }
+    if (condition === "shipping_address_filled=false") return !shippingAddressFilled(fields);
     return false;
+  }
+
+  // A separate delivery address counts only while its PSČ is on screen and filled in. A shop
+  // that hides the delivery block (unticked option, pickup point) delivers to the billing one.
+  function shippingAddressFilled(fields: readonly ConfiguredField[]) {
+    return fields.some((field) => {
+      if (field.context !== "shipping" || field.canonical_field !== "postal_code") return false;
+      const control = firstControl(field.selector, field.root_selector);
+      return (
+        control !== null &&
+        control.value.trim() !== "" &&
+        !control.matches(":disabled") &&
+        control.isConnected &&
+        control.getClientRects().length > 0 &&
+        !control.closest("[hidden], [inert]") &&
+        getComputedStyle(control).visibility !== "hidden"
+      );
+    });
   }
 
   function clearInactiveFields(fields: readonly ConfiguredField[]) {

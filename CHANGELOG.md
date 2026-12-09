@@ -3,6 +3,16 @@
 Every release lists what changed for people running Checkdrop and whether it contains database
 migrations. Installations update automatically; migrations run before the new server starts.
 
+## 0.1.11 — 2026-12-09
+
+- **Billing address checked only without a delivery address.** A PSČ field can use the condition
+  "Bez vyplněné doručovací adresy": it is checked only while no delivery PSČ is shown and filled
+  in. A shop can then refuse a foreign billing address on its own, accept a foreign billing address
+  with a Czech delivery address, and still refuse a foreign delivery address. A hidden delivery
+  block (pickup point, unticked "different address") counts as no delivery address. The server
+  accepts the condition only with a mapped delivery PSČ.
+- Migrations: none.
+
 ## 0.1.10 — 2026-12-09
 
 - **Refuse a foreign address.** A PSČ field with "Doručujeme jen v ČR" can also be set to

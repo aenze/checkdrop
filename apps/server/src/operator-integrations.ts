@@ -1763,6 +1763,7 @@ function validateMappedFields(fields: readonly SaveIntegrationFieldInput[]): Bil
       field.conditionKey !== "customer_type=company" &&
       field.conditionKey !== "profile_details_enabled=true" &&
       field.conditionKey !== "alternate_shipping_enabled=true" &&
+      field.conditionKey !== "shipping_address_filled=false" &&
       field.conditionKey !== "profile_details_enabled=true&customer_type=company"
     ) {
       return { cs: "Podmínka pole není podporovaná.", en: "The field condition is not supported." };
@@ -1789,6 +1790,18 @@ function validateMappedFields(fields: readonly SaveIntegrationFieldInput[]): Bil
       return {
         cs: "Doručovací pole vyžaduje namapovanou volbu Doručit na jinou adresu.",
         en: "A delivery field requires a mapped option for delivery to a different address.",
+      };
+    }
+    if (
+      field.conditionKey === "shipping_address_filled=false" &&
+      !fields.some(
+        (candidate) =>
+          candidate.canonicalField === "postal_code" && candidate.context === "shipping",
+      )
+    ) {
+      return {
+        cs: "Podmínka bez doručovací adresy vyžaduje namapované doručovací PSČ.",
+        en: "The no-delivery-address condition requires a mapped delivery postal code.",
       };
     }
     if (field.validationMode === "suggest") {

@@ -149,6 +149,12 @@ export function validateFields(fields: readonly IntegrationField[]) {
     (field) =>
       field.canonical_field === "alternate_shipping_enabled" && field.validation_mode === "shadow",
   );
+  const shippingPostalCodeMapped = fields.some(
+    (field) =>
+      field.canonical_field === "postal_code" &&
+      field.context === "shipping" &&
+      field.validation_mode !== "off",
+  );
   for (const field of fields) {
     const selectorKey = `${field.context}:${field.selector.trim()}`;
     if (selectorKeys.has(selectorKey)) {
@@ -190,6 +196,12 @@ export function validateFields(fields: readonly IntegrationField[]) {
       return t(
         "Doručovací podmínka vyžaduje namapovanou volbu Doručit na jinou adresu.",
         "The delivery condition needs the “Deliver to a different address” option mapped.",
+      );
+    }
+    if (field.condition_key === "shipping_address_filled=false" && !shippingPostalCodeMapped) {
+      return t(
+        "Podmínka bez doručovací adresy vyžaduje namapované doručovací PSČ.",
+        "The no-delivery-address condition needs the delivery postal code mapped.",
       );
     }
     if (field.validation_mode === "suggest") {

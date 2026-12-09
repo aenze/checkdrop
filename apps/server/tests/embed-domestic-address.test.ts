@@ -379,3 +379,75 @@ describe("domestic-only delivery that refuses a foreign address", () => {
     expect(f.ajax).toHaveBeenCalledOnce();
   });
 });
+
+describe("billing PSČ that refuses only without a separate delivery address", () => {
+  const ruleFields = () => [
+    ...refusingFields("billing", "").map((field) =>
+      field.canonical_field === "postal_code"
+        ? { ...field, condition_key: "shipping_address_filled=false" }
+        : field,
+    ),
+    ...refusingFields("shipping", "d-"),
+  ];
+  const showDelivery = (f: Awaited<ReturnType<typeof fixture>>) =>
+    f.control("#d-zip").closest("#delivery")?.removeAttribute("hidden");
+
+  it("refuses a Slovak billing address when the order goes to it", async () => {
+    const f = await fixture(ruleFields());
+    f.fill("Jonáša 4", "Bratislava", "841 08");
+    f.finish();
+    f.finish();
+    f.finish();
+    expect(f.ajax).not.toHaveBeenCalled();
+    expect(f.window.document.activeElement).toBe(f.control("#zip"));
+    expect(f.warningAfter("#zip")).toBe(blockedText);
+  });
+
+  it("lets a Slovak billing address through with a Czech delivery address", async () => {
+    const f = await fixture(ruleFields());
+    f.fill("Jonáša 4", "Bratislava", "841 08");
+    showDelivery(f);
+    f.fill("Ostrovní 2", "Praha 1", "110 00", "d-");
+    f.finish();
+    expect(f.ajax).toHaveBeenCalledOnce();
+    expect(f.warnings()).toEqual([]);
+  });
+
+  it("refuses a Slovak delivery address whatever the billing one is", async () => {
+    const f = await fixture(ruleFields());
+    f.fill("Ostrovní 2", "Praha 1", "110 00");
+    showDelivery(f);
+    f.fill("Jonáša 4", "Bratislava", "841 08", "d-");
+    f.finish();
+    f.finish();
+    expect(f.ajax).not.toHaveBeenCalled();
+    expect(f.window.document.activeElement).toBe(f.control("#d-zip"));
+    expect(f.warningAfter("#d-zip")).toBe(blockedText);
+  });
+
+  it("judges the billing address while the delivery block is hidden, even with an old value", async () => {
+    const f = await fixture(ruleFields());
+    f.fill("Jonáša 4", "Bratislava", "841 08");
+    f.control("#d-zip").value = "110 00";
+    f.finish();
+    f.finish();
+    expect(f.ajax).not.toHaveBeenCalled();
+    expect(f.window.document.activeElement).toBe(f.control("#zip"));
+  });
+
+  it("judges the billing address while the shown delivery PSČ is still empty", async () => {
+    const f = await fixture(ruleFields());
+    f.fill("Jonáša 4", "Bratislava", "841 08");
+    showDelivery(f);
+    f.finish();
+    expect(f.ajax).not.toHaveBeenCalled();
+    expect(f.window.document.activeElement).toBe(f.control("#zip"));
+  });
+
+  it("lets a Czech billing address through with no delivery address", async () => {
+    const f = await fixture(ruleFields());
+    f.fill("Ostrovní 2", "Praha 1", "110 00");
+    f.finish();
+    expect(f.ajax).toHaveBeenCalledOnce();
+  });
+});

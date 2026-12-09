@@ -799,6 +799,31 @@ describe("self-service integration operator API", () => {
       });
       expect([400, 409]).toContain(rejected.status);
     }
+    const billing = {
+      ...field,
+      selector: "#billing-zip",
+      name: "billing-zip",
+      context: "billing",
+      condition_key: "shipping_address_filled=false",
+      block_foreign_address: true,
+    };
+    const withoutDelivery = await app.request(endpoint, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ fields: [billing, { ...field, block_foreign_address: true }] }),
+    });
+    expect(withoutDelivery.status).toBe(200);
+    await expect(withoutDelivery.json()).resolves.toMatchObject({
+      forms: [
+        { fields: [{ condition_key: "shipping_address_filled=false" }, { context: "shipping" }] },
+      ],
+    });
+    const noDeliveryField = await app.request(endpoint, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ fields: [billing] }),
+    });
+    expect([400, 409]).toContain(noDeliveryField.status);
   });
 
   it("persists a required valid phone, keeps old mappings off and rejects it elsewhere", async () => {
