@@ -43,6 +43,7 @@ export interface IntegrationField {
   readonly required: boolean;
   readonly requireCompleteName?: boolean;
   readonly requireDomesticAddress?: boolean;
+  readonly blockForeignAddress?: boolean;
   readonly requireValidPhone?: boolean;
   readonly fillVillageStreet?: boolean;
   readonly submitSelector?: string | null;
@@ -174,6 +175,7 @@ export type RuntimeIntegrationField = Pick<
   | "required"
   | "requireCompleteName"
   | "requireDomesticAddress"
+  | "blockForeignAddress"
   | "requireValidPhone"
   | "fillVillageStreet"
   | "submitSelector"
@@ -306,6 +308,7 @@ interface IntegrationFieldRow {
   required: boolean;
   require_complete_name: boolean;
   require_domestic_address: boolean;
+  block_foreign_address: boolean;
   require_valid_phone: boolean;
   fill_village_street: boolean;
   submit_selector: string | null;
@@ -441,6 +444,7 @@ export function createPostgresIntegrationStore(connectionString: string): Integr
                'context', field.field_context, 'conditionKey', field.condition_key,
                'required', field.required, 'requireCompleteName', field.require_complete_name,
                'requireDomesticAddress', field.require_domestic_address,
+               'blockForeignAddress', field.block_foreign_address,
                'requireValidPhone', field.require_valid_phone,
                'fillVillageStreet', field.fill_village_street,
                'submitSelector', field.submit_selector, 'validationMode', field.validation_mode,
@@ -869,7 +873,7 @@ async function hydrateIntegrations(
       `SELECT id, integration_id, form_id, source_selector, source_label, source_name,
               canonical_field, field_context, condition_key, required, validation_mode,
               validation_trigger, confidence, detected, require_complete_name, submit_selector,
-              require_domestic_address, require_valid_phone, fill_village_street
+              require_domestic_address, require_valid_phone, fill_village_street, block_foreign_address
        FROM app.integration_fields
        WHERE integration_id = ANY($1::text[])
        ORDER BY field_context, source_label, source_selector`,
@@ -964,6 +968,7 @@ function mapField(row: IntegrationFieldRow): IntegrationField {
     required: row.required,
     requireCompleteName: row.require_complete_name ?? false,
     requireDomesticAddress: row.require_domestic_address ?? false,
+    blockForeignAddress: row.block_foreign_address ?? false,
     requireValidPhone: row.require_valid_phone ?? false,
     fillVillageStreet: row.fill_village_street ?? false,
     submitSelector: row.submit_selector ?? null,
@@ -986,9 +991,9 @@ async function insertField(
        id, integration_id, form_id, source_selector, source_label, source_name, canonical_field,
        field_context, condition_key, required, validation_mode, validation_trigger,
        confidence, detected, created_at, updated_at, require_complete_name, submit_selector,
-       require_domestic_address, require_valid_phone, fill_village_street
+       require_domestic_address, require_valid_phone, fill_village_street, block_foreign_address
      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16, $17, $18,
-       $19, $20)`,
+       $19, $20, $21)`,
     [
       field.id,
       integrationId,
@@ -1010,6 +1015,7 @@ async function insertField(
       field.requireDomesticAddress ?? false,
       field.requireValidPhone ?? false,
       field.fillVillageStreet ?? false,
+      field.blockForeignAddress ?? false,
     ],
   );
 }

@@ -97,9 +97,10 @@ describe("runtime integration projection and concurrent editing", () => {
     );
     expect(insert?.[0]).toContain("require_valid_phone");
     expect(insert?.[0]).toContain("fill_village_street");
-    expect(insert?.[1]).toHaveLength(20);
-    // require_domestic_address, require_valid_phone, fill_village_street
-    expect(insert?.[1]?.slice(-3)).toEqual([false, true, false]);
+    expect(insert?.[0]).toContain("block_foreign_address");
+    expect(insert?.[1]).toHaveLength(21);
+    // require_domestic_address, require_valid_phone, fill_village_street, block_foreign_address
+    expect(insert?.[1]?.slice(-4)).toEqual([false, true, false, false]);
 
     mocks.query.mockReset();
     mocks.query.mockResolvedValue({ rows: [{ runtime: { id: "integration-a", forms: [] } }] });
@@ -109,6 +110,9 @@ describe("runtime integration projection and concurrent editing", () => {
     );
     expect(mocks.query.mock.calls[0]?.[0]).toContain(
       "'fillVillageStreet', field.fill_village_street",
+    );
+    expect(mocks.query.mock.calls[0]?.[0]).toContain(
+      "'blockForeignAddress', field.block_foreign_address",
     );
   });
   it("checks the saved version under a lock and rolls back before deleting any fields", async () => {

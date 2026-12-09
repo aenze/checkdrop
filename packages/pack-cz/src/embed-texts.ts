@@ -11,6 +11,8 @@ export const czEmbedTexts: EmbedTexts = {
     "address.not_verified": "Adresu se nepodařilo ověřit. Zkontrolujte ulici, číslo domu a PSČ.",
     "address.foreign_country":
       "Adresa nevypadá jako česká. Doručujeme jen v ČR, zkontrolujte ji, jinak může být objednávka stornována.",
+    "address.foreign_country_blocked":
+      "Doručujeme jen v ČR. Pro dokončení objednávky zadejte českou adresu.",
     "address.postal_code_mismatch": "K této adrese patří PSČ {postal_code}.",
     "address.suggestions_label": "Návrhy české adresy",
     "address.filled": "Adresa doplněna.",
@@ -64,6 +66,8 @@ export const czEmbedTextsEn: EmbedTexts = {
       "We could not verify the address. Check the street, house number and postal code.",
     "address.foreign_country":
       "This address does not look Czech. We deliver only within Czechia; please check it, otherwise the order may be cancelled.",
+    "address.foreign_country_blocked":
+      "We deliver only within Czechia. Enter a Czech address to complete the order.",
     "address.postal_code_mismatch": "The postal code for this address is {postal_code}.",
     "address.suggestions_label": "Czech address suggestions",
     "address.filled": "Address filled in.",

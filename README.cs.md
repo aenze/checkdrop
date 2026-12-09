@@ -11,6 +11,8 @@ formulář funguje přesně jako dřív.
 
 [English](README.md) · [Instalace](INSTALL.cs.md) · [checkdrop.dev](https://checkdrop.dev/cs/)
 
+[![Checkdrop ve formuláři: návrh opravy překlepu v e-mailu a výběr adresy z registru RÚIAN](docs/assets/readme/checkdrop-ukazka-cs.png)](https://checkdrop.dev/cs/)
+
 ## Jak to funguje
 
 1. **Jeden skript na stránce s formulářem.** Načte z vaší instalace, která pole má kontrolovat
@@ -23,6 +25,9 @@ formulář funguje přesně jako dřív.
 4. **Nejdřív jen měření.** Nová pole nic nemění, jen sledují. V monitoru vidíte, co lidé napsali,
    co by Checkdrop navrhl a jak by reagovali. Opravy zapínáte po jednotlivých polích. U každého pole
    zvolíte, jestli Checkdrop jen radí, nebo zastaví i odeslání s údaji, na které nejde doručit.
+
+   ![Monitor v administraci: co lidé napsali, co Checkdrop navrhl a jak reagovali](apps/web/public/frontpage/assets/monitor-light-20260908.webp)
+
 5. **Výpadek nic nezastaví.** Když Checkdrop neodpoví včas, formulář se odešle jako dřív.
 
 | Pole        | Co Checkdrop ověřuje                                                   | Zdroj                        |

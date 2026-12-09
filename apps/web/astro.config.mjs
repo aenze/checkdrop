@@ -16,6 +16,7 @@ const outputs = {
   site: new Set([
     "_astro",
     "index.html",
+    "404.html",
     "cs",
     "developers",
     "kontakt",

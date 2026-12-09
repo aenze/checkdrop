@@ -100,6 +100,7 @@ export type EmbedMessageKey =
   | "address.house_number_missing"
   | "address.not_verified"
   | "address.foreign_country"
+  | "address.foreign_country_blocked"
   | "address.postal_code_mismatch"
   | "address.suggestions_label"
   | "address.filled"

@@ -40,6 +40,15 @@ describe("saved configuration behaviour", () => {
     expect(summary.description).not.toContain("telefonu");
   });
 
+  it("says a refused foreign address stops the order", () => {
+    const fields = checkout.map((item) =>
+      item.canonical_field === "postal_code" ? { ...item, block_foreign_address: true } : item,
+    );
+    const description = assistanceSummary(fields).description;
+    expect(description).toContain("Se zahraniční adresou objednávku nedokončíme.");
+    expect(description).not.toContain("první dokončení jednou zastavíme");
+  });
+
   it("names the phone guard once it is turned on", () => {
     const fields = checkout.map((item) =>
       item.canonical_field === "phone" ? { ...item, require_valid_phone: true } : item,

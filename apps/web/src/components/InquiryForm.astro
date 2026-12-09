@@ -28,6 +28,8 @@ const copy = {
     email_error: "Zkontrolujte prosím e-mail, abychom vám mohli odpovědět.",
     empty: "Doplňte adresu formuláře nebo pár slov o tom, co chcete kontrolovat.",
     error: "Poptávku se nepodařilo odeslat. Napište nám prosím na support@checkdrop.dev.",
+    fallback:
+      "Formulář se v tomto prohlížeči nepodařilo spustit. Poptávku nám prosím pošlete e-mailem na",
     limit: "Poslali jste několik poptávek za sebou. Zkuste to prosím za minutu.",
     note: "Formulář běží s Checkdropem: zkuste překlep v e-mailu, telefon bez předvolby nebo IČO firmy.",
     privacy: "Jak s údaji nakládáme",
@@ -53,6 +55,7 @@ const copy = {
     email_error: "Please check the e-mail address so we can reply.",
     empty: "Add your form address or a few words about what you want to check.",
     error: "The inquiry could not be sent. Please write to support@checkdrop.dev.",
+    fallback: "This form could not start in this browser. Please e-mail your inquiry to",
     limit: "You sent several inquiries in a row. Please try again in a minute.",
     note: "This form runs Checkdrop: try a typo in the e-mail, a phone without the prefix or a Czech company ID.",
     privacy: "How we handle the data",
@@ -78,7 +81,10 @@ const messages = JSON.stringify({
   submit: copy.submit,
 });
 ---
-<form class="inquiry" id="inquiry" action="/poptavka" method="post" novalidate data-messages={messages} data-checkdrop-key={checkdropSite || undefined}>
+<!-- The script below sends the inquiry to the forms gateway. Until it has fully started the button
+     stays disabled and the e-mail hint stays visible, so without JavaScript, or in a browser where
+     the script fails, the visitor is pointed to e-mail instead of a dead form. -->
+<form class="inquiry" id="inquiry" method="post" data-messages={messages} data-checkdrop-key={checkdropSite || undefined}>
   <input type="hidden" name="lang" value={lang}>
   <input type="hidden" name="started" value="">
   <!-- The registered office is always Czech; Checkdrop's address check needs the country. -->
@@ -99,9 +105,12 @@ const messages = JSON.stringify({
   <label class="inquiry-consent"><input type="checkbox" name="newsletter" value="ano"><span>{copy.newsletter}</span></label>
   <div class="cf-turnstile" data-sitekey={turnstileSiteKey} data-appearance="interaction-only" data-language={lang} data-response-field-name="cf-turnstile-response"></div>
   <div class="inquiry-foot">
-    <button class="btn btn-blue" type="submit">{copy.submit}</button>
+    <button class="btn btn-blue" type="submit" disabled>{copy.submit}</button>
     <p class="inquiry-status" role="status" aria-live="polite"></p>
   </div>
+  <!-- Removed by the script once the form works. Cloudflare e-mail obfuscation is switched off
+       around the address: it needs a script. -->
+  <p class="inquiry-status" data-state="error" data-inquiry-fallback>{copy.fallback} <Fragment set:html={'<!--email_off--><a href="mailto:support@checkdrop.dev">support@checkdrop.dev</a><!--/email_off-->'} />.</p>
   <p class="inquiry-note">{copy.note} <a href={copy.privacyHref}>{copy.privacy}</a>.</p>
 </form>
 <script is:inline>
@@ -145,16 +154,23 @@ const messages = JSON.stringify({
   }
   const text = JSON.parse(form.dataset.messages);
   const GATEWAY = "https://forms.aenze.com/s/checkdrop/poptavka";
-  let submissionId = crypto.randomUUID(); // stejné ID při opakování, brána poptávku nezdvojí
-  const status = form.querySelector(".inquiry-status");
+  // crypto.randomUUID is missing in older browsers and outside HTTPS; the form must still work there.
+  const newId = () => {
+    if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  };
+  let submissionId = newId(); // stejné ID při opakování, brána poptávku nezdvojí
+  const status = form.querySelector(".inquiry-foot .inquiry-status");
   const button = form.querySelector("button[type=submit]");
   form.elements.started.value = String(Date.now());
   const show = (key, done) => {
     status.textContent = text[key] || text.error;
     status.dataset.state = done ? "ok" : "error";
   };
-  const result = new URLSearchParams(location.search).get("poptavka");
-  if (result) show(result, result === "ok");
   // Turnstile token: wait a moment if the check is still running. Without a token the gateway still
   // stores the inquiry (as unverified), so a failed check never loses it.
   const tokenField = () => form.querySelector('input[name="cf-turnstile-response"]');
@@ -185,8 +201,8 @@ const messages = JSON.stringify({
     button.textContent = text.sending;
     status.textContent = "";
     try {
-      // Formulářová brána forms.aenze.com: poptávka se vždy uloží. Při výpadku brány (5xx, síť) jde starou
-      // cestou /poptavka, která týden zůstává jako záloha.
+      // Formulářová brána forms.aenze.com: poptávka se vždy uloží, i bez ověření Turnstile. Při výpadku
+      // brány (5xx, síť) zůstanou vyplněná pole ve formuláři a hláška odkáže na support@checkdrop.dev.
       const token = await waitForToken();
       const { website, started, ...pole } = data;
       const gateway = await fetch(GATEWAY, {
@@ -199,26 +215,14 @@ const messages = JSON.stringify({
         if (gateway.ok && answer.potvrzenka) {
           form.reset();
           form.elements.started.value = String(Date.now());
-          submissionId = crypto.randomUUID();
+          submissionId = newId();
           show("ok", true);
         } else {
           show("invalid");
         }
         return;
       }
-      const response = await fetch(form.action, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
-      });
-      const body = await response.json().catch(() => ({}));
-      if (response.ok && body.result === "ok") {
-        form.reset();
-        form.elements.started.value = String(Date.now());
-        show("ok", true);
-      } else {
-        show(body.result || "error");
-      }
+      show("error");
     } catch {
       show("error");
     } finally {
@@ -227,5 +231,10 @@ const messages = JSON.stringify({
       button.textContent = text.submit;
     }
   });
+  // Last step, after the submit handler is attached: only now can the form be submitted. If anything
+  // above failed, the button stays disabled and the e-mail hint stays on the page.
+  form.noValidate = true;
+  form.querySelector("[data-inquiry-fallback]")?.remove();
+  button.disabled = false;
 })();
 </script>

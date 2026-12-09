@@ -30,6 +30,7 @@ function checkdropEmbedRuntime(
   const houseNumberMissingWarning = message("address.house_number_missing");
   const addressNotVerifiedWarning = message("address.not_verified");
   const foreignAddressWarning = message("address.foreign_country");
+  const foreignAddressBlockedWarning = message("address.foreign_country_blocked");
   // Set from the integration config; a missing flag keeps the legacy address payload.
   let addressComponentsEnabled = false;
   // The last address answer per street control, so leaving the field can show its warning.
@@ -316,6 +317,7 @@ function checkdropEmbedRuntime(
     required: boolean;
     require_complete_name?: boolean;
     require_domestic_address?: boolean;
+    block_foreign_address?: boolean;
     require_valid_phone?: boolean;
     fill_village_street?: boolean;
     submit_selector?: string | null;
@@ -423,7 +425,9 @@ function checkdropEmbedRuntime(
     };
     // A shop that delivers only within Czechia marks its PSČ field. A clearly foreign address in
     // that group is pointed out on leaving a field and stops the final click once; the same address
-    // then goes through, so a customer who really lives in Czechia is never locked out.
+    // then goes through, so a customer who really lives in Czechia is never locked out. A shop that
+    // cannot process a foreign address at all also sets block_foreign_address: then every final
+    // click stops until the address no longer looks foreign.
     const foreignWarnings = new Map<string, { control: ValueControl; element: HTMLElement }>();
     const acknowledgedForeignAddresses = new Set<string>();
     const domesticGuardFor = (field: ConfiguredField) =>
@@ -492,7 +496,14 @@ function checkdropEmbedRuntime(
         show &&
         (!shown || assistPrompts.get(found.control) !== shown.element || !shown.element.isConnected)
       ) {
-        showAssistWarning(field.form_id, found.control, foreignAddressWarning, null);
+        showAssistWarning(
+          field.form_id,
+          found.control,
+          field.block_foreign_address === true
+            ? foreignAddressBlockedWarning
+            : foreignAddressWarning,
+          null,
+        );
         const element = assistPrompts.get(found.control);
         if (element) foreignWarnings.set(key, { control: found.control, element });
       }
@@ -515,8 +526,11 @@ function checkdropEmbedRuntime(
           }
         }
         const found = refreshForeignWarning(field, true);
-        if (!found || acknowledgedForeignAddresses.has(found.signature)) continue;
-        acknowledgedForeignAddresses.add(found.signature);
+        if (!found) continue;
+        if (field.block_foreign_address !== true) {
+          if (acknowledgedForeignAddresses.has(found.signature)) continue;
+          acknowledgedForeignAddresses.add(found.signature);
+        }
         event.preventDefault();
         event.stopImmediatePropagation();
         checkdropBlockedEvents.add(event);

@@ -1586,6 +1586,7 @@ function parseMappedField(
       "required",
       "require_complete_name",
       "require_domestic_address",
+      "block_foreign_address",
       "require_valid_phone",
       "fill_village_street",
       "submit_selector",
@@ -1611,6 +1612,8 @@ function parseMappedField(
     (field.require_domestic_address !== undefined &&
       typeof field.require_domestic_address !== "boolean") ||
     (field.require_valid_phone !== undefined && typeof field.require_valid_phone !== "boolean") ||
+    (field.block_foreign_address !== undefined &&
+      typeof field.block_foreign_address !== "boolean") ||
     (field.fill_village_street !== undefined && typeof field.fill_village_street !== "boolean") ||
     (field.submit_selector !== undefined &&
       field.submit_selector !== null &&
@@ -1640,6 +1643,7 @@ function parseMappedField(
     required: field.required,
     requireCompleteName: field.require_complete_name === true,
     requireDomesticAddress: field.require_domestic_address === true,
+    blockForeignAddress: field.block_foreign_address === true,
     requireValidPhone: field.require_valid_phone === true,
     fillVillageStreet: field.fill_village_street === true,
     submitSelector: typeof field.submit_selector === "string" ? field.submit_selector.trim() : null,
@@ -1685,6 +1689,12 @@ function validateMappedFields(fields: readonly SaveIntegrationFieldInput[]): Bil
       return {
         cs: "Doručení jen v ČR lze zapnout pouze u kontrolovaného PSČ.",
         en: "Delivery to the Czech Republic only can only be turned on for a checked PSČ.",
+      };
+    }
+    if (field.blockForeignAddress && !field.requireDomesticAddress) {
+      return {
+        cs: "Nepustit zahraniční adresu lze zapnout pouze spolu s doručením jen v ČR.",
+        en: "Refusing a foreign address can only be turned on together with delivery to Czechia only.",
       };
     }
     if (

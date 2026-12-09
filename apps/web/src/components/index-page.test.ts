@@ -42,6 +42,30 @@ describe("public landing page", () => {
     }
   });
 
+  it("keeps the inquiry form disabled with an e-mail hint until its script has fully started", () => {
+    const form = read("./InquiryForm.astro");
+    expect(form).not.toContain('action="/poptavka"');
+    expect(form).not.toContain("form.action");
+    expect(form).not.toContain("<noscript>");
+    expect(form).toMatch(/<button class="btn btn-blue" type="submit" disabled>/);
+    const hint = form.split("\n").find((line) => line.includes("data-inquiry-fallback>")) ?? "";
+    expect(hint).toContain("{copy.fallback}");
+    expect(hint).toContain("mailto:support@checkdrop.dev");
+    // The button is enabled only after the submit handler exists; an earlier failure leaves the hint.
+    const handler = form.indexOf('form.addEventListener("submit"');
+    const enabled = form.lastIndexOf("button.disabled = false;");
+    expect(handler).toBeGreaterThan(0);
+    expect(enabled).toBeGreaterThan(
+      form.indexOf('form.querySelector("[data-inquiry-fallback]")?.remove();'),
+    );
+    expect(
+      form.indexOf('form.querySelector("[data-inquiry-fallback]")?.remove();'),
+    ).toBeGreaterThan(handler);
+    // Older browsers and plain HTTP have no crypto.randomUUID.
+    expect(form.match(/crypto\.randomUUID\(\)/g)).toHaveLength(1);
+    expect(form).toContain('typeof crypto.randomUUID === "function"');
+  });
+
   it("links the English and Czech versions to each other", () => {
     expect(page).toContain('href="/cs/"');
     expect(czech).toContain('href="/"');
@@ -89,5 +113,25 @@ describe("public landing page", () => {
     expect(vyvojari).toContain('id="vlastni-server"');
     expect(page).toContain('href="/developers/#self-hosting"');
     expect(czech).toContain('href="/cs/vyvojari/#vlastni-server"');
+  });
+
+  it("has its own not-found page in English first, kept out of search engines", () => {
+    const notFound = read("../pages/404.astro");
+    const caddy = read("../../../../infra/site/Caddyfile");
+    expect(notFound).toContain('<html lang="en">');
+    expect(notFound).toContain('<meta name="robots" content="noindex">');
+    expect(notFound).toContain('<section lang="cs">');
+    expect(notFound).toContain('href="/cs/"');
+    expect(notFound).toContain('href="/developers/"');
+    expect(caddy).toContain("rewrite * /404.html");
+  });
+
+  it("links the service status page from every footer in the page's language", () => {
+    for (const source of [czech, vyvojari, read("./MarketingFooter.astro")]) {
+      expect(source).toContain('<a href="https://status.checkdrop.dev/">Stav služby</a>');
+    }
+    for (const source of [page, developers]) {
+      expect(source).toContain('<a href="https://status.checkdrop.dev/en/">Service status</a>');
+    }
   });
 });

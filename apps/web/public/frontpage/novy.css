@@ -121,6 +121,13 @@ h2 {
 .btn-blue:hover {
   background: #2458cc;
 }
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.btn-blue:disabled:hover {
+  background: var(--blue-deep);
+}
 .btn-ghost {
   background: transparent;
   color: var(--text);

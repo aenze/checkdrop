@@ -1,0 +1,43 @@
+name: Chyba / Bug report
+description: Něco nefunguje, jak má. / Something does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Pište česky nebo anglicky. Neposílejte hesla, klíče ani údaje skutečných zákazníků.
+        Write in Czech or English. Do not include passwords, keys or real customer data.
+  - type: textarea
+    id: what
+    attributes:
+      label: Co se stalo / What happened
+      description: Co jste udělali, co jste čekali a co se stalo místo toho. / What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Verze Checkdropu / Checkdrop version
+      description: Vypíše ji `./checkdrop status`. / Shown by `./checkdrop status`.
+      placeholder: 0.1.9
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Kde / Where
+      options:
+        - Skript ve formuláři / Form script
+        - Administrace / Administration
+        - Instalace a aktualizace / Installation and updates
+        - API
+        - Plugin pro WordPress / WordPress plugin
+        - Jinde / Elsewhere
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Výpis nebo snímek obrazovky / Logs or a screenshot
+      description: Například výstup `./checkdrop status` nebo chyba z konzole prohlížeče. / For example the output of `./checkdrop status` or an error from the browser console.
+      render: text

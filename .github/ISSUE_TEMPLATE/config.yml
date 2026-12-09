@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Bezpečnostní chyba / Security vulnerability
+    url: https://github.com/aenze/checkdrop/security/policy
+    about: Zranitelnost prosím nehlaste veřejně. / Please do not report vulnerabilities in public issues.
+  - name: Otázka nebo nápad / Question or idea
+    url: https://github.com/aenze/checkdrop/discussions
+    about: Dotazy k instalaci a nápady patří do diskusí. / Installation questions and ideas belong in Discussions.
+  - name: Nasazení na zakázku / Paid deployment
+    url: https://checkdrop.dev/#poptavka
+    about: Checkdrop vám nasadíme a napojíme na formuláře. / We deploy Checkdrop and connect your forms.

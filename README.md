@@ -11,7 +11,9 @@ delivers only within Czechia. The customer confirms each fix with one click. You
 whether Checkdrop only suggests, or also stops an order whose details would make delivery
 impossible. If Checkdrop itself is unavailable, the checkout works exactly as before.
 
-[Česky](README.cs.md) · [Install](INSTALL.md) · [checkdrop.dev](https://checkdrop.dev)
+[Česky](README.cs.md) · [Install](INSTALL.md) · [checkdrop.dev](https://checkdrop.dev/)
+
+[![Checkdrop in a form: a suggested fix for an e-mail typo and an address picked from the RÚIAN register](docs/assets/readme/checkdrop-ukazka-en.png)](https://checkdrop.dev/)
 
 ## Run it yourself
 
@@ -53,6 +55,9 @@ integration. [checkdrop.dev](https://checkdrop.dev/#contact)
   package, no secret key in the browser, no changes to the website's code.
 - **Start with monitoring.** New fields only observe; the monitor shows what Checkdrop would have
   caught. Turn on suggestions field by field when you trust them.
+
+  ![The monitor in the administration: what people typed, what Checkdrop suggested and how they reacted](apps/web/public/frontpage/assets/monitor-en-20261118.webp)
+
 - **Your data stays with you.** Each installation runs on your server with its own database and
   sends form data nowhere. Full values in the monitor
   are encrypted and deleted after 90 days.

@@ -301,6 +301,7 @@ export function fieldRequest(field: IntegrationField) {
     required: field.required,
     require_complete_name: field.require_complete_name ?? false,
     require_domestic_address: field.require_domestic_address ?? false,
+    block_foreign_address: field.block_foreign_address ?? false,
     require_valid_phone: field.require_valid_phone ?? false,
     fill_village_street: field.fill_village_street ?? false,
     submit_selector: field.submit_selector ?? null,
@@ -370,6 +371,13 @@ export function assistanceSummary(fields: readonly IntegrationField[]) {
       field.validation_mode !== "off" &&
       field.require_domestic_address,
   );
+  const foreignAddressBlocked = fields.some(
+    (field) =>
+      field.canonical_field === "postal_code" &&
+      field.validation_mode !== "off" &&
+      field.require_domestic_address &&
+      field.block_foreign_address,
+  );
   const guardCount = [nameGuarded, phoneGuarded, foreignAddressGuarded].filter(Boolean).length;
   const description = [
     nameGuarded
@@ -389,12 +397,17 @@ export function assistanceSummary(fields: readonly IntegrationField[]) {
           "The order cannot be completed without a valid phone number.",
         )
       : null,
-    foreignAddressGuarded
+    foreignAddressBlocked
       ? t(
-          "Zahraniční adresu ukážeme a první dokončení jednou zastavíme.",
-          "A foreign address is pointed out and the first completion is stopped once.",
+          "Se zahraniční adresou objednávku nedokončíme.",
+          "The order cannot be completed with a foreign address.",
         )
-      : null,
+      : foreignAddressGuarded
+        ? t(
+            "Zahraniční adresu ukážeme a první dokončení jednou zastavíme.",
+            "A foreign address is pointed out and the first completion is stopped once.",
+          )
+        : null,
     assistedEmailCount > 0
       ? t("Opravu e-mailu zákazník potvrzuje.", "The customer confirms an email fix.")
       : null,

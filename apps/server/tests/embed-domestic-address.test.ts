@@ -305,3 +305,77 @@ describe("domestic-only delivery hosted JavaScript", () => {
     ).toEqual(["checkdrop_name", "checkdrop_foreign_address"]);
   });
 });
+
+const blockedText = "Doručujeme jen v ČR. Pro dokončení objednávky zadejte českou adresu.";
+const refusingFields = (context: "billing" | "shipping", prefix: string) =>
+  addressFields(context, prefix).map((field) =>
+    field.canonical_field === "postal_code" ? { ...field, block_foreign_address: true } : field,
+  );
+
+describe("domestic-only delivery that refuses a foreign address", () => {
+  it("stops every final click while the address looks Slovak and lets it through once corrected", async () => {
+    const f = await fixture([
+      ...refusingFields("billing", ""),
+      ...refusingFields("shipping", "d-"),
+    ]);
+    f.fill("Jonáša 4", "Bratislava", "841 08");
+    expect(f.warningAfter("#zip")).toBe(blockedText);
+    f.finish();
+    f.finish();
+    f.finish();
+    expect(f.ajax).not.toHaveBeenCalled();
+    expect(f.window.document.activeElement).toBe(f.control("#zip"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(
+      f
+        .records()
+        .filter((record) => record.event === "blocked")
+        .map((record) => record.reason),
+    ).toEqual([
+      "checkdrop_foreign_address",
+      "checkdrop_foreign_address",
+      "checkdrop_foreign_address",
+    ]);
+    expect(JSON.stringify(f.records())).not.toMatch(/Bratislava|\b841 ?08\b|Jonáša/);
+    f.fill("Ostrovní 2", "Praha 1", "110 00");
+    expect(f.warnings()).toEqual([]);
+    f.finish();
+    expect(f.ajax).toHaveBeenCalledOnce();
+  });
+
+  it("refuses Slovakia chosen as the country with a Czech-looking PSČ", async () => {
+    const f = await fixture([
+      ...refusingFields("billing", ""),
+      ...refusingFields("shipping", "d-"),
+    ]);
+    f.fill("Hlavná 12", "Senica", "");
+    f.control("#country").value = "2";
+    f.control("#country").dispatchEvent(new f.window.Event("change", { bubbles: true }));
+    expect(f.warningAfter("#country")).toBe(blockedText);
+    f.finish();
+    f.finish();
+    expect(f.ajax).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Bratislavská 12/3", "Břeclav", "690 02"],
+    ["Trnava 12", "Trnava", "763 18"],
+  ])("never stops a Czech address such as %s, %s", async (street, city, zip) => {
+    const f = await fixture([
+      ...refusingFields("billing", ""),
+      ...refusingFields("shipping", "d-"),
+    ]);
+    f.fill(street, city, zip);
+    f.finish();
+    expect(f.ajax).toHaveBeenCalledOnce();
+    expect(f.warnings()).toEqual([]);
+  });
+
+  it("keeps the one-time stop where only the billing PSČ refuses", async () => {
+    const f = await fixture([...addressFields("billing", ""), ...addressFields("shipping", "d-")]);
+    f.fill("Jonáša 4", "Bratislava", "841 08");
+    f.finish();
+    f.finish();
+    expect(f.ajax).toHaveBeenCalledOnce();
+  });
+});

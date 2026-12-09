@@ -83,10 +83,15 @@ export function MappingRow({
         "An incomplete personal name stops the form from completing while our script is loaded.",
       )
     : field.require_domestic_address
-      ? t(
-          "Zahraniční adresu ukážeme zákazníkovi a první dokončení jednou zastavíme.",
-          "We show a foreign address to the customer and stop the first completion once.",
-        )
+      ? field.block_foreign_address
+        ? t(
+            "Zahraniční adresu ukážeme zákazníkovi a dokončení zastavíme, dokud ji neopraví.",
+            "We show a foreign address to the customer and stop completion until it is corrected.",
+          )
+        : t(
+            "Zahraniční adresu ukážeme zákazníkovi a první dokončení jednou zastavíme.",
+            "We show a foreign address to the customer and stop the first completion once.",
+          )
       : field.require_valid_phone
         ? t(
             "Prázdný nebo neplatný telefon zabrání dokončení formuláře, dokud je náš skript načtený.",
@@ -141,6 +146,8 @@ export function MappingRow({
                     : false,
                   require_domestic_address:
                     value === "postal_code" ? field.require_domestic_address : false,
+                  block_foreign_address:
+                    value === "postal_code" ? field.block_foreign_address : false,
                   require_valid_phone: value === "phone" ? field.require_valid_phone : false,
                   fill_village_street: value === "street_line" ? field.fill_village_street : false,
                   validation_mode:
@@ -175,6 +182,7 @@ export function MappingRow({
                   require_complete_name: value === "off" ? false : field.require_complete_name,
                   require_domestic_address:
                     value === "off" ? false : field.require_domestic_address,
+                  block_foreign_address: value === "off" ? false : field.block_foreign_address,
                   require_valid_phone: value === "off" ? false : field.require_valid_phone,
                   fill_village_street: value === "suggest" ? field.fill_village_street : false,
                   validation_trigger:
@@ -310,7 +318,10 @@ export function MappingRow({
                     checked={field.require_domestic_address ?? false}
                     disabled={ignored}
                     onChange={(event) =>
-                      onChange({ require_domestic_address: event.currentTarget.checked })
+                      onChange({
+                        require_domestic_address: event.currentTarget.checked,
+                        ...(event.currentTarget.checked ? {} : { block_foreign_address: false }),
+                      })
                     }
                   />
                   <span>
@@ -320,6 +331,24 @@ export function MappingRow({
                     )}
                   </span>
                 </label>
+                {field.require_domestic_address && (
+                  <label className="required-control">
+                    <input
+                      type="checkbox"
+                      checked={field.block_foreign_address ?? false}
+                      disabled={ignored}
+                      onChange={(event) =>
+                        onChange({ block_foreign_address: event.currentTarget.checked })
+                      }
+                    />
+                    <span>
+                      {t(
+                        "Zahraniční adresu nepustit: zastavit každé dokončení",
+                        "Refuse a foreign address: stop every completion",
+                      )}
+                    </span>
+                  </label>
+                )}
                 {field.require_domestic_address && (
                   <label>
                     <span>
@@ -337,10 +366,15 @@ export function MappingRow({
                       }
                     />
                     <small>
-                      {t(
-                        "Slovenské PSČ nebo město zastaví první dokončení jednou, druhé už projde.",
-                        "A Slovak PSČ or city stops the first completion once; the second goes through.",
-                      )}
+                      {field.block_foreign_address
+                        ? t(
+                            "Slovenské PSČ nebo město zastaví každé dokončení, dokud zákazník adresu neopraví.",
+                            "A Slovak PSČ or city stops every completion until the customer corrects the address.",
+                          )
+                        : t(
+                            "Slovenské PSČ nebo město zastaví první dokončení jednou, druhé už projde.",
+                            "A Slovak PSČ or city stops the first completion once; the second goes through.",
+                          )}
                     </small>
                   </label>
                 )}

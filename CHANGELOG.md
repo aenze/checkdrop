@@ -3,6 +3,18 @@
 Every release lists what changed for people running Checkdrop and whether it contains database
 migrations. Installations update automatically; migrations run before the new server starts.
 
+## 0.1.10 — 2026-12-09
+
+- **Refuse a foreign address.** A PSČ field with "Doručujeme jen v ČR" can also be set to
+  "Zahraniční adresu nepustit". The checkout then stops every completion while the address looks
+  foreign (a PSČ not starting 1–7, Slovak letters in the town, "Slovensko", or Slovakia chosen) and
+  says "Doručujeme jen v ČR. Pro dokončení objednávky zadejte českou adresu." A Czech address goes
+  through at once. Off by default; without it the first completion still stops once and the second
+  goes through. If Checkdrop is down, the order goes through as with every other check.
+- Website: English on the main address, Czech under `/cs/`, its own 404 page, a status link in the
+  footers and a contact form that works without JavaScript.
+- Migrations: `0036` adds the field option (off by default).
+
 ## 0.1.9 — 2026-12-06
 
 - **Behind another proxy, set its address.** The web and server containers now share a dedicated

@@ -776,6 +776,29 @@ describe("self-service integration operator API", () => {
       });
       expect(rejected.status).toBe(409);
     }
+    const refusing = await app.request(endpoint, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        fields: [{ ...field, block_foreign_address: true }],
+        expected_version: 2,
+      }),
+    });
+    expect(refusing.status).toBe(200);
+    await expect(refusing.json()).resolves.toMatchObject({
+      forms: [{ fields: [{ require_domestic_address: true, block_foreign_address: true }] }],
+    });
+    for (const patch of [
+      { require_domestic_address: false, block_foreign_address: true },
+      { block_foreign_address: "yes" },
+    ]) {
+      const rejected = await app.request(endpoint, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({ fields: [{ ...field, ...patch }] }),
+      });
+      expect([400, 409]).toContain(rejected.status);
+    }
   });
 
   it("persists a required valid phone, keeps old mappings off and rejects it elsewhere", async () => {
