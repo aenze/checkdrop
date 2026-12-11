@@ -3,6 +3,37 @@
 Every release lists what changed for people running Checkdrop and whether it contains database
 migrations. Installations update automatically; migrations run before the new server starts.
 
+## 0.1.12 — 2026-12-11
+
+- **Company suggestions stay within one project.** Suggestions while typing an IČO came from one
+  shared memory of every ARES answer, so a site key of one shop could list companies that
+  customers of other shops had looked up. Each project now has its own, and the search stops at
+  the limit.
+- **Limits for the shop script.** Each public network address gets at most 300 requests a minute
+  per site, and each shop stores at most 200,000 requests a day (Prague days). Above the daily
+  quota the checks still answer; only usage, monitor rows and events are not stored, and the log
+  says so once a day. `CHECKDROP_EMBED_CLIENT_LIMIT` and `CHECKDROP_EMBED_DAILY_WRITES` in `.env`
+  change them; `0` turns one off.
+- **Bounded request bodies.** Validation, operator and administrator sign-in routes read at most
+  64 KiB, also without `Content-Length`. A form scan refuses an address on another domain before
+  fetching it. Encrypted monitor values need the full 16-byte authentication tag.
+- **Shop script.** Works again after the browser's Back button restores the page, no longer sends a
+  value the customer has just erased, skips fields of other forms (search, newsletter), works on
+  plain HTTP pages, and clears its hints when the form is reset.
+- **Checks.** An e-mail with a path, port or IP address after the @ is invalid; the phone number
+  "420 123 456" is valid; names with accents such as "Matías Novák" are no longer taken for a
+  company.
+- **Monitor.** Pages whole customer cases on the server, keeps filters and page in the address, and
+  searches faster.
+- **Updates and backups.** Released `compose.yaml` names images by digest. A new version that does
+  not start leaves the previous version running on the new schema and restores the backup only if
+  that fails too. A failed or empty database dump never replaces a good backup and stops the update.
+- **Usage history.** The daily cleanup sums usage older than 90 days into daily totals kept for three
+  years and deletes old checkout events and expired monitor rows in batches.
+- WordPress plugin 0.2.1 keeps the address of your own server when a key is refused.
+- Security headers for the administration; its pages are always revalidated after a release.
+- Migrations: `0037` adds the table `app.usage_daily` (additive).
+
 ## 0.1.11 — 2026-12-09
 
 - **Billing address checked only without a delivery address.** A PSČ field can use the condition
