@@ -173,6 +173,26 @@ describe("domestic-only delivery hosted JavaScript", () => {
     expect(f.warningAfter("#zip")).toBe(warningText);
   });
 
+  it("starts over after the page resets the form: no warning left, the same address stops once again", async () => {
+    const f = await fixture();
+    f.fill("Jonáša 4", "Bratislava", "84108");
+    f.finish();
+    f.finish();
+    expect(f.ajax).toHaveBeenCalledOnce();
+    expect(f.warnings()).toEqual([warningText]);
+
+    f.window.document.querySelector<HTMLFormElement>("#order")?.reset();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(f.warnings()).toEqual([]);
+
+    f.fill("Jonáša 4", "Bratislava", "84108");
+    f.finish();
+    expect(f.ajax).toHaveBeenCalledOnce();
+    expect(f.warningAfter("#zip")).toBe(warningText);
+    f.finish();
+    expect(f.ajax).toHaveBeenCalledTimes(2);
+  });
+
   it("stops again once when the customer changes to another foreign address", async () => {
     const f = await fixture();
     f.fill("Hlavná 12", "Topoľčany", "955 01");

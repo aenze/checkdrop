@@ -9,7 +9,7 @@ describe("hosted checkout script", () => {
     expect(CHECKDROP_EMBED_SCRIPT).toContain("&form=");
     expect(CHECKDROP_EMBED_SCRIPT).toContain("&session=");
     expect(CHECKDROP_EMBED_SCRIPT).toContain("window.sessionStorage");
-    expect(CHECKDROP_EMBED_SCRIPT).toContain("createCheckoutSessionId");
+    expect(CHECKDROP_EMBED_SCRIPT).toContain("randomUuid");
     expect(CHECKDROP_EMBED_SCRIPT).toContain("crypto.getRandomValues");
     expect(CHECKDROP_EMBED_SCRIPT).toContain("completedRequests.get(key) === requestFingerprint");
     expect(CHECKDROP_EMBED_SCRIPT).toContain("completedRequests.delete");

@@ -47,7 +47,7 @@ const iconGithub = `<svg viewBox="0 0 16 16" width="18" height="18" fill="curren
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="/frontpage/favicon.svg">
 <link rel="apple-touch-icon" href="/frontpage/apple-touch-icon.png">
-<link rel="stylesheet" href="/frontpage/novy.css?v=20261208-1">
+<link rel="stylesheet" href="/frontpage/novy.css?v=20261210-1">
 <SiteAnalytics />
 </head>
 <body>
@@ -59,8 +59,7 @@ const iconGithub = `<svg viewBox="0 0 16 16" width="18" height="18" fill="curren
       <a href="#catches">Product</a>
       <a href="#pricing">Pricing</a>
       <a href="/developers/">Developers</a>
-      <a class="nav-login" href="https://app.checkdrop.dev/integrations" aria-label="Client login"><span class="full">Client login</span><span class="short"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="7" r="3.2" stroke="currentColor" stroke-width="1.6"/><path d="M4 16.5c.8-2.8 3.1-4 6-4s5.2 1.2 6 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span></a>
-      <a class="btn btn-blue btn-sm" href="#contact"><span class="full">Get Checkdrop</span><span class="short">Inquiry</span></a>
+      <a data-umami-event="inquiry_cta_click" data-umami-event-place="nav" class="btn btn-blue btn-sm" href="#contact"><span class="full">Get Checkdrop</span><span class="short">Inquiry</span></a>
       <div class="lang-switch" role="group" aria-label="Language / Jazyk"><a href="/" class="on" aria-current="page" lang="en" hreflang="en">EN</a><a href="/cs/" lang="cs" hreflang="cs">CS</a></div>
     </nav>
   </div>
@@ -72,7 +71,7 @@ const iconGithub = `<svg viewBox="0 0 16 16" width="18" height="18" fill="curren
     <h1>Catch the typo before it becomes a returned parcel.</h1>
     <p class="lead">Checkdrop checks e-mail, phone, address and company ID right in your form. The customer confirms the fix with one click.</p>
     <div class="actions">
-      <a class="btn btn-blue" href="#contact">Get Checkdrop</a>
+      <a data-umami-event="inquiry_cta_click" data-umami-event-place="hero" class="btn btn-blue" href="#contact">Get Checkdrop</a>
       <a class="btn btn-ghost" href="#demo">See the demo</a>
     </div>
     <ul class="proof">
@@ -145,7 +144,7 @@ const iconGithub = `<svg viewBox="0 0 16 16" width="18" height="18" fill="curren
     </div>
     <div class="video-frame">
       <video id="showreel" preload="none" playsinline poster="/frontpage/assets/showreel-poster-20260926.webp" width="1920" height="1080" aria-label="Checkdrop showreel video">
-        <source src="/frontpage/assets/showreel-20260926.mp4" type="video/mp4">
+        <source src="/frontpage/assets/showreel-20261211.mp4" type="video/mp4">
       </video>
       <button type="button" class="video-play" id="showreel-play" aria-label="Play"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 5.5v13l11-6.5-11-6.5z" fill="currentColor"/></svg><span>Play</span></button>
     </div>
@@ -160,36 +159,36 @@ const iconGithub = `<svg viewBox="0 0 16 16" width="18" height="18" fill="curren
       <p>Hover over or tap a card and watch Checkdrop turn the mistake into a clean order.</p>
     </div>
     <div class="fixes">
-      <article class="fix" tabindex="0">
+      <div class="fix" role="button" tabindex="0" aria-pressed="false">
         <div class="fix-top"><span class="ficon"><Fragment set:html={iconMail} /></span>E-mail<span class="fix-state"><span class="st-bad">As typed</span><span class="st-ok">Fixed</span></span></div>
         <div class="fix-val"><div class="was">jan.novak@gmil.com</div><div class="now">jan.novak@gmail.com</div></div>
         <p class="why">Order confirmation and tracking arrive. The customer doesn’t call asking where the parcel is.</p>
-      </article>
-      <article class="fix" tabindex="0">
+      </div>
+      <div class="fix" role="button" tabindex="0" aria-pressed="false">
         <div class="fix-top"><span class="ficon"><Fragment set:html={iconPin} /></span>Address<span class="fix-state"><span class="st-bad">As typed</span><span class="st-ok">Fixed</span></span></div>
         <div class="fix-val"><div class="was">Karlovo nám 19, Praha</div><div class="now">Karlovo náměstí 19/13, 120 00 Praha 2</div></div>
         <p class="why">The courier finds the house first time. No return, no phone call to track it down.</p>
-      </article>
-      <article class="fix" tabindex="0">
+      </div>
+      <div class="fix" role="button" tabindex="0" aria-pressed="false">
         <div class="fix-top"><span class="ficon"><Fragment set:html={iconPhone} /></span>Phone<span class="fix-state"><span class="st-bad">As typed</span><span class="st-ok">Fixed</span></span></div>
         <div class="fix-val"><div class="was">777123456</div><div class="now">+420 777 123 456</div></div>
         <p class="why">The courier gets through. Your warehouse and SMS gateway get one consistent format.</p>
-      </article>
-      <article class="fix" tabindex="0">
+      </div>
+      <div class="fix" role="button" tabindex="0" aria-pressed="false">
         <div class="fix-top"><span class="ficon"><Fragment set:html={iconId} /></span>Company ID<span class="fix-state"><span class="st-bad">As typed</span><span class="st-ok">Fixed</span></span></div>
         <div class="fix-val"><div class="was">2708244</div><div class="now">27082440 · verified in ARES</div></div>
         <p class="why">The invoice carries the right company details from the start. Nobody fixes documents afterwards.</p>
-      </article>
-      <article class="fix" tabindex="0">
+      </div>
+      <div class="fix" role="button" tabindex="0" aria-pressed="false">
         <div class="fix-top"><span class="ficon"><Fragment set:html={iconUser} /></span>Name<span class="fix-state"><span class="st-bad">As typed</span><span class="st-ok">Fixed</span></span></div>
         <div class="fix-val"><div class="was">MUDr.Michal POřický</div><div class="now">MUDr. Michal Pořický</div></div>
         <p class="why">The greeting in your e-mail and on the label looks right, not like spam.</p>
-      </article>
-      <article class="fix" tabindex="0">
+      </div>
+      <div class="fix" role="button" tabindex="0" aria-pressed="false">
         <div class="fix-top"><span class="ficon"><Fragment set:html={iconPin} /></span>Postal code<span class="fix-state"><span class="st-bad">As typed</span><span class="st-ok">Fixed</span></span></div>
         <div class="fix-val"><div class="was">Praha 2, 11000</div><div class="now">120 00 Praha 2</div></div>
         <p class="why">The parcel goes straight to the right depot instead of a detour through the wrong sorting centre.</p>
-      </article>
+      </div>
     </div>
   </div>
 </section>
@@ -203,8 +202,8 @@ const iconGithub = `<svg viewBox="0 0 16 16" width="18" height="18" fill="curren
     <div class="frame">
       <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i><span>app.checkdrop.dev/monitor</span></div>
       <picture>
-        <source media="(max-width: 640px)" srcset="/frontpage/assets/monitor-mobile-en-20261118.webp" width="390" height="844">
-        <img src="/frontpage/assets/monitor-en-20261118.webp" width="1440" height="900" loading="lazy" alt="Checkdrop monitor: list of customers with checked fields, reactions and results">
+        <source media="(max-width: 640px)" srcset="/frontpage/assets/monitor-mobile-en-20261211.webp" width="390" height="844">
+        <img src="/frontpage/assets/monitor-en-20261211.webp" width="1440" height="900" loading="lazy" alt="Checkdrop monitor with sample data: list of customers with checked fields, reactions and results">
       </picture>
     </div>
     <ul class="product-points">
@@ -228,7 +227,7 @@ const iconGithub = `<svg viewBox="0 0 16 16" width="18" height="18" fill="curren
         <p>We connect your form or checkout, set up the fields and deploy Checkdrop on your server, or run it for you in the EU. The first weeks it only measures; fixes go live once you have seen the results.</p>
         <span class="price">from CZK 9,900<small>one-off, excl. VAT, depending on integration complexity</small></span>
         <span class="price-note">Running it for you in the EU: monthly fee by offer.</span>
-        <a class="btn btn-blue" href="#contact">Arrange a rollout</a>
+        <a data-umami-event="inquiry_cta_click" data-umami-event-place="pricing" class="btn btn-blue" href="#contact">Arrange a rollout</a>
       </article>
       <article class="way">
         <span class="pill pill-muted">Open source</span>
@@ -241,7 +240,7 @@ const iconGithub = `<svg viewBox="0 0 16 16" width="18" height="18" fill="curren
         </ul>
         <span class="price">Free<small>open source</small></span>
         <div class="way-actions">
-          <a class="btn btn-ghost" href={GITHUB_URL}><Fragment set:html={iconGithub} />Get it on GitHub</a>
+          <a data-umami-event="github_click" data-umami-event-place="pricing" class="btn btn-ghost" href={GITHUB_URL}><Fragment set:html={iconGithub} />Get it on GitHub</a>
           <a class="way-link" href="/developers/#self-hosting">For developers</a>
         </div>
       </article>
@@ -265,6 +264,6 @@ const iconGithub = `<svg viewBox="0 0 16 16" width="18" height="18" fill="curren
     <nav aria-label="Footer"><a class="foot-login" href="https://app.checkdrop.dev/integrations">Client login</a><a href="https://status.checkdrop.dev/en/">Service status</a><a href="/cs/" hreflang="cs">Česky</a><span class="foot-cs"><span>In Czech:</span><a href="/kontakt/" hreflang="cs">Contact</a><a href="/podminky/" hreflang="cs">Terms</a><a href="/soukromi/" hreflang="cs">Privacy</a><a href="/zpracovani/" hreflang="cs">Data processing</a></span></nav>
   </div>
 </footer>
-<script is:inline src="/frontpage/novy.js?v=20261118-2"></script>
+<script is:inline src="/frontpage/novy.js?v=20261210-1"></script>
 </body>
 </html>

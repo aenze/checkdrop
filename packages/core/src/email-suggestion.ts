@@ -15,9 +15,13 @@ export function parseEmailForSuggestion(raw: string): EmailParts | null {
   const separator = input.lastIndexOf("@");
   if (separator <= 0 || input.indexOf("@") !== separator) return null;
   const local = input.slice(0, separator);
+  const typedDomain = input.slice(separator + 1).toLowerCase();
+  // The URL parser would drop a path, port, query or fragment and decode %-escapes, turning
+  // "gmail.com/foo" into a valid "gmail.com". Only a bare host name goes through.
+  if (/[\s/?#:\\%@[\]\p{Cc}]/u.test(typedDomain)) return null;
   let domain: string;
   try {
-    domain = new URL(`https://${input.slice(separator + 1).toLowerCase()}`).hostname;
+    domain = new URL(`https://${typedDomain}`).hostname;
   } catch {
     return null;
   }
@@ -35,6 +39,8 @@ export function parseEmailForSuggestion(raw: string): EmailParts | null {
   const labels = domain.split(".");
   const labelsValid =
     labels.length >= 2 &&
+    // A numeric top level means an IP address ("0x7f.1" parses as 127.0.0.1), not a mail domain.
+    !/^\d+$/.test(labels[labels.length - 1] ?? "") &&
     labels.every(
       (label) =>
         label.length > 0 &&

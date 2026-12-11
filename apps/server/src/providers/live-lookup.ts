@@ -94,4 +94,9 @@ export class BoundedMap<Key, Value> {
   values(): IterableIterator<Value> {
     return this.#entries.values();
   }
+
+  /** Oldest first; iterating does not refresh recency. */
+  entries(): IterableIterator<[Key, Value]> {
+    return this.#entries.entries();
+  }
 }

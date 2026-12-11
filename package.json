@@ -30,11 +30,11 @@
     "typecheck": "turbo run typecheck"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.8",
-    "playwright": "1.65.1",
+    "@biomejs/biome": "2.6.10",
+    "playwright": "1.65.2",
     "tsx": "4.23.15",
     "turbo": "2.11.13",
     "typescript": "6.0.3",
-    "vitest": "5.1.1"
+    "vitest": "5.1.2"
   }
 }

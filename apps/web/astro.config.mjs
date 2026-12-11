@@ -27,6 +27,7 @@ const outputs = {
     "frontpage",
     "robots.txt",
     "sitemap.xml",
+    "favicon.ico",
   ]),
 };
 if (!["app", "site", "all"].includes(target)) {

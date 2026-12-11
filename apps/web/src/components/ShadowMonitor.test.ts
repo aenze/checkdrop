@@ -1,13 +1,19 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { groupObservationsByCase } from "./shadow-monitor-grouping";
+import {
+  defaultMonitorUrlState,
+  type MonitorUrlState,
+  monitorUrlSearch,
+  readMonitorUrlState,
+} from "./monitor-url-state";
+import { casesFromServer } from "./shadow-monitor-grouping";
 
 describe("shadow integration monitor", () => {
   it("loads full protected observations without an approval workflow", () => {
     const source = readFileSync(new URL("./ShadowMonitor.tsx", import.meta.url), "utf8");
     const styles = readFileSync(new URL("../styles/shadow-monitor.css", import.meta.url), "utf8");
 
-    expect(source).toContain('"/checkdrop/v1/operator/observations"');
+    expect(source).toContain('"/checkdrop/v1/operator/observation-cases"');
     expect(source).toMatch(/fetch\(`\$\{endpoint\}\?\$\{params\.toString\(\)\}`/);
     expect(source).toContain('page_size: "25"');
     expect(source).toContain('params.set("operation"');
@@ -18,8 +24,11 @@ describe("shadow integration monitor", () => {
     expect(source).toContain('["all", t("Všechny weby", "All websites")]');
     expect(source).toContain("Zákazník · web · formulář");
     expect(source).toContain("checkout_session_ref");
-    expect(source).toContain("groupObservationsByCase(payload.data)");
-    expect(source).toContain("/checkdrop/v1/operator/observations/search");
+    expect(source).toContain("casesFromServer(payload.data)");
+    expect(source).toContain("/checkdrop/v1/operator/observation-cases/search");
+    // Filters come from the link before the first request, not from an effect afterwards.
+    expect(source).toContain("useState(() => readMonitorUrlState(window.location.search))");
+    expect(source).not.toMatch(/useEffect\(\(\) => \{\s*const params = new URLSearchParams/);
     expect(source).toContain("JSON.stringify({ query: query.search })");
     expect(source).toContain("Jméno, firma, e-mail, telefon, IČO nebo ID případu");
     expect(source).toContain("customerCaseIdentity(customerCase)");
@@ -84,28 +93,84 @@ describe("shadow integration monitor", () => {
     expect(styles).not.toContain("min-width: 1000px");
   });
 
-  it("groups only observations with the same irreversible checkout reference", () => {
-    type Observation = Parameters<typeof groupObservationsByCase>[0][number];
-    const observation = (id: string, session: string | null): Observation => ({
+  it("keeps the server's cases and order, including the full count of a long case", () => {
+    const observation = (id: string, session: string | null) => ({
       id,
-      client_name: "shop-checkout",
+      client_name: "test-shop",
       form_id: "checkout",
       form_name: "Objednávka",
       checkout_session_ref: session,
-      observed_at: "2026-08-29T10:00:00.000Z",
+      observed_at: "2026-12-01T10:00:00.000Z",
     });
     const shared = "a".repeat(64);
 
-    const cases = groupObservationsByCase([
-      observation("one", shared),
-      observation("two", shared),
-      observation("legacy-one", null),
-      observation("legacy-two", null),
+    const cases = casesFromServer([
+      {
+        key: `session:${shared}`,
+        checkout_session_ref: shared,
+        latest_observed_at: "2026-12-01T10:00:00.000Z",
+        observation_count: 230,
+        observations: [observation("one", shared), observation("two", shared)],
+      },
+      {
+        key: "observation:legacy",
+        checkout_session_ref: null,
+        latest_observed_at: "2026-12-01T09:00:00.000Z",
+        observation_count: 1,
+        observations: [observation("legacy", null)],
+      },
+      {
+        key: "observation:empty",
+        checkout_session_ref: null,
+        latest_observed_at: "2026-12-01T08:00:00.000Z",
+        observation_count: 0,
+        observations: [],
+      },
     ]);
 
-    expect(cases).toHaveLength(3);
+    expect(cases.map((item) => item.key)).toEqual([`session:${shared}`, "observation:legacy"]);
+    expect(cases[0]).toMatchObject({
+      sessionRef: shared,
+      observationCount: 230,
+      clientName: "test-shop",
+      formName: "Objednávka",
+    });
     expect(cases[0]?.observations).toHaveLength(2);
-    expect(cases[1]?.key).toBe("observation:legacy-one");
-    expect(cases[2]?.key).toBe("observation:legacy-two");
+  });
+});
+
+describe("monitor link state", () => {
+  it("reads filters and page from a shared link and ignores unknown values", () => {
+    expect(
+      readMonitorUrlState(
+        "?page=3&view=review&field=email.validate&result=risky&outcome=applied&checkout=completed&period=30d&web=test-shop&form=form-1",
+      ),
+    ).toEqual({
+      page: 3,
+      filter: "review",
+      operation: "email.validate",
+      resultClass: "risky",
+      assistOutcome: "applied",
+      checkoutOutcome: "completed",
+      period: "30d",
+      clientName: "test-shop",
+      formId: "form-1",
+    });
+    expect(
+      readMonitorUrlState("?page=-1&view=x&field=sql&period=1y&web=%20bad&form=a%20b&q=Andrea"),
+    ).toEqual(defaultMonitorUrlState);
+    // Older dashboard links still open the right view.
+    expect(readMonitorUrlState("?period=24h&outcome=applied")).toMatchObject({
+      period: "24h",
+      assistOutcome: "applied",
+      page: 1,
+    });
+  });
+
+  it("writes only changed values, so the default monitor has a clean address", () => {
+    expect(monitorUrlSearch(defaultMonitorUrlState)).toBe("");
+    const state = { ...defaultMonitorUrlState, page: 2, clientName: "test-shop", period: "90d" };
+    expect(monitorUrlSearch(state as MonitorUrlState)).toBe("?page=2&period=90d&web=test-shop");
+    expect(readMonitorUrlState(monitorUrlSearch(state as MonitorUrlState))).toEqual(state);
   });
 });

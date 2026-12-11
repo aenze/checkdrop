@@ -219,4 +219,61 @@ describe("bounded pilot rate limits", () => {
     expect(renewed.allowed).toBe(true);
     renewed.release();
   });
+
+  it("budgets each public address per site without charging the site for denied requests", () => {
+    const limiter = createPilotRateLimiter({
+      now: () => 0,
+      embedClientLimit: 2,
+      embedSiteLimit: 4,
+    });
+    const consume = (session: string, address: string, site = "site") =>
+      limiter.consumeEmbed(site, session, "validation", address).allowed;
+    expect(consume("a", "203.0.113.7")).toBe(true);
+    expect(consume("b", "203.0.113.7")).toBe(true);
+    for (let index = 0; index < 5; index += 1)
+      expect(consume(`x-${index}`, "203.0.113.7")).toBe(false);
+    // The denied requests did not use the site's ceiling of four.
+    expect(consume("c", "198.51.100.1")).toBe(true);
+    expect(consume("d", "198.51.100.2")).toBe(true);
+    expect(consume("e", "198.51.100.3")).toBe(false);
+    // Another site has its own budget for the same address.
+    expect(consume("a", "203.0.113.7", "other-site")).toBe(true);
+  });
+
+  it("groups an IPv6 subscriber's /64 into one address budget", () => {
+    const limiter = createPilotRateLimiter({ now: () => 0, embedClientLimit: 1 });
+    expect(limiter.consumeEmbed("site", "a", "validation", "2001:db8:1:2::1").allowed).toBe(true);
+    expect(limiter.consumeEmbed("site", "b", "validation", "2001:db8:1:2::ffff").allowed).toBe(
+      false,
+    );
+    expect(limiter.consumeEmbed("site", "c", "validation", "2001:db8:1:3::1").allowed).toBe(true);
+  });
+
+  it.each([
+    "10.0.0.1",
+    "127.0.0.1",
+    "172.16.0.1",
+    "172.31.255.1",
+    "192.168.1.1",
+    "100.64.0.1",
+    "169.254.1.1",
+    "::1",
+    "fd00::1",
+    "fe80::1",
+    "::ffff:192.168.1.1",
+    "unknown",
+  ])("gives no address budget to %s, which hides the shopper", (address) => {
+    const limiter = createPilotRateLimiter({ now: () => 0, embedClientLimit: 1 });
+    for (let index = 0; index < 3; index += 1)
+      expect(limiter.consumeEmbed("site", `s-${index}`, "validation", address).allowed).toBe(true);
+  });
+
+  it("turns the address budget off with 0", () => {
+    const limiter = createPilotRateLimiter({ now: () => 0, embedClientLimit: 0 });
+    for (let index = 0; index < 3; index += 1)
+      expect(limiter.consumeEmbed("site", `s-${index}`, "validation", "203.0.113.7").allowed).toBe(
+        true,
+      );
+    expect(() => createPilotRateLimiter({ embedClientLimit: -1 })).toThrow();
+  });
 });

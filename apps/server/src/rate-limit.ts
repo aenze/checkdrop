@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { clientAdmissionKey } from "./client-address.js";
 
 const DEFAULT_WINDOW_MS = 60_000;
@@ -10,9 +11,11 @@ const DEFAULT_MAX_CONCURRENT_CLIENT_AUTH = 8;
 const DEFAULT_EMBED_SESSION_LIMIT = 90;
 // Safety ceiling for all sessions of one site together.
 const DEFAULT_EMBED_SITE_LIMIT = 3_000;
+// One network address on one site: a new session per request must not use up the site's ceiling.
+// About 20 shoppers filling in checkouts at once behind one shared address still fit.
+const DEFAULT_EMBED_CLIENT_LIMIT = 300;
 const DEFAULT_MAX_COUNTERS = 10_000;
 const DEFAULT_KEY_VALIDATION_LIMIT = 120;
-const DEFAULT_KEY_IMPORT_LIMIT = 5;
 
 export interface RateLimitDecision {
   readonly allowed: boolean;
@@ -33,9 +36,9 @@ export interface PilotRateLimiter {
     siteKey: string,
     sessionId: string | null,
     bucket: EmbedRateLimitBucket,
+    clientAddress?: string,
   ): RateLimitDecision;
   consumeValidation(apiKeyId: string): RateLimitDecision;
-  consumeImport(apiKeyId: string): RateLimitDecision;
 }
 
 export interface PilotRateLimiterOptions {
@@ -50,8 +53,9 @@ export interface PilotRateLimiterOptions {
   readonly maxCounters?: number;
   readonly embedSessionLimit?: number;
   readonly embedSiteLimit?: number;
+  /** Per network address and site; 0 turns the per-address budget off. */
+  readonly embedClientLimit?: number;
   readonly keyValidationLimit?: number;
-  readonly keyImportLimit?: number;
 }
 
 interface WindowCounter {
@@ -103,15 +107,17 @@ export function createPilotRateLimiter(options: PilotRateLimiterOptions = {}): P
     DEFAULT_KEY_VALIDATION_LIMIT,
     "keyValidationLimit",
   );
-  const keyImportLimit = positiveInteger(
-    options.keyImportLimit,
-    DEFAULT_KEY_IMPORT_LIMIT,
-    "keyImportLimit",
+  const embedClientLimit = nonNegativeInteger(
+    options.embedClientLimit,
+    DEFAULT_EMBED_CLIENT_LIMIT,
+    "embedClientLimit",
   );
   // Untrusted IPs and public sessions must not fill the private clients' counter pool.
   const verified = createCounterPool(maxCounters, windowMs);
   const embedSites = createCounterPool(maxCounters, windowMs, embedSiteLimit);
   const embedSessions = createCounterPool(maxCounters, windowMs, "skip");
+  // At capacity new addresses pass untracked: the session and site budgets still apply.
+  const embedClients = createCounterPool(maxCounters, windowMs, "skip");
   const admission = () => {
     // IPs are the caller's choice (an IPv6 /48 holds 65,536 /64s). At capacity new clients pass
     // untracked under the concurrency limits below: a shared budget would let one sprayer refuse
@@ -159,24 +165,30 @@ export function createPilotRateLimiter(options: PilotRateLimiterOptions = {}): P
         now(),
       );
     },
-    consumeEmbed(siteKey, sessionId, bucket) {
+    consumeEmbed(siteKey, sessionId, bucket, clientAddress) {
       const timestamp = now();
       const sessionBudget = [
         [`embed:${bucket}:session:${siteKey}:${sessionId ?? ""}`, embedSessionLimit],
       ] as const;
-      // Check without charging first, so a denied session cannot spend its site's budget.
+      const client = embedClientLimit > 0 ? publicClientKey(clientAddress) : null;
+      const clientBudget = client
+        ? ([[`embed:${bucket}:client:${siteKey}:${client}`, embedClientLimit]] as const)
+        : null;
+      // Check without charging first, so a denied session or address cannot spend its site's budget.
+      if (clientBudget) {
+        const address = embedClients(clientBudget, timestamp, true);
+        if (!address.allowed) return address;
+      }
       const session = embedSessions(sessionBudget, timestamp, true);
       if (!session.allowed) return session;
       const site = embedSites([[`embed:${bucket}:site:${siteKey}`, embedSiteLimit]], timestamp);
       if (!site.allowed) return site;
+      if (clientBudget) embedClients(clientBudget, timestamp);
       // At session capacity new sessions use only the site budget; existing limits stay intact.
       return embedSessions(sessionBudget, timestamp);
     },
     consumeValidation(apiKeyId) {
       return verified([[`validation:key:${apiKeyId}`, keyValidationLimit]], now());
-    },
-    consumeImport(apiKeyId) {
-      return verified([[`import:key:${apiKeyId}`, keyImportLimit]], now());
     },
   };
 }
@@ -252,6 +264,47 @@ function createCounterPool(
     }
     return { allowed: true, retryAfterSeconds: 0 };
   };
+}
+
+/**
+ * A private, loopback or unknown address means the proxy chain hides the shopper: every shopper
+ * would then share one budget, so only public addresses get their own.
+ */
+function publicClientKey(clientAddress: string | undefined): string | null {
+  if (!clientAddress) return null;
+  const family = isIP(clientAddress);
+  if (family === 0 || isPrivateAddress(clientAddress, family)) return null;
+  return clientAdmissionKey(clientAddress);
+}
+
+function isPrivateAddress(address: string, family: number): boolean {
+  if (family === 4) {
+    const [a = 0, b = 0] = address.split(".").map(Number);
+    return (
+      a === 10 ||
+      a === 127 ||
+      a === 0 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168)
+    );
+  }
+  const lower = address.toLowerCase();
+  if (lower === "::" || lower === "::1") return true;
+  if (lower.startsWith("::ffff:")) {
+    const mapped = lower.slice(7);
+    return isIP(mapped) === 4 ? isPrivateAddress(mapped, 4) : true;
+  }
+  return /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower);
+}
+
+function nonNegativeInteger(value: number | undefined, fallback: number, name: string): number {
+  const resolved = value ?? fallback;
+  if (!Number.isInteger(resolved) || resolved < 0) {
+    throw new Error(`Pilot rate limiter ${name} must be a non-negative integer.`);
+  }
+  return resolved;
 }
 
 function positiveInteger(value: number | undefined, fallback: number, name: string): number {

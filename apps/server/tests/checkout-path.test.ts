@@ -8,8 +8,9 @@ import type {
   ShadowObservationStore,
 } from "@checkdrop/db";
 import { describe, expect, it, vi } from "vitest";
-import type { AresLookupResult } from "../src/providers/ares.js";
 import { createApp } from "../src/app.js";
+import { createEmbedWriteQuota } from "../src/embed-write-quota.js";
+import type { AresLookupResult } from "../src/providers/ares.js";
 import { createPilotRateLimiter } from "../src/rate-limit.js";
 
 const ORIGIN = "https://shop.example";
@@ -562,5 +563,90 @@ describe("IČO validation cache", () => {
     expect((await validateIco(app, "27074358")).status).toBe("unknown");
     expect((await validateIco(app, "27074358")).status).toBe("valid");
     expect(lookupAres).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("hosted script limits per address and per day", () => {
+  const SESSIONS = [SESSION_A, SESSION_B, SESSION_C];
+  const fromAddress = (
+    app: ReturnType<typeof createApp>,
+    session: string,
+    remoteAddress: string,
+    path = "/v1/names/validate",
+  ) =>
+    app.request(
+      `${path}?site=${SITE}&form=form-checkout&session=${session}`,
+      {
+        method: "POST",
+        headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+        body: JSON.stringify({ full_name: "Jana Nováková" }),
+      },
+      { incoming: { socket: { remoteAddress } } },
+    );
+
+  it("stops one address that opens a new session for every request", async () => {
+    const { app } = embedApp({
+      rateLimiter: createPilotRateLimiter({ embedClientLimit: 2, now: () => 1_000 }),
+    });
+    expect((await fromAddress(app, SESSIONS[0] ?? "", "203.0.113.7")).status).toBe(200);
+    expect((await fromAddress(app, SESSIONS[1] ?? "", "203.0.113.7")).status).toBe(200);
+    const throttled = await fromAddress(app, SESSIONS[2] ?? "", "203.0.113.7");
+    expect(throttled.status).toBe(429);
+    expect(throttled.headers.get("Access-Control-Allow-Origin")).toBe(ORIGIN);
+    // Other shoppers of the same shop keep their checks.
+    expect((await fromAddress(app, SESSIONS[2] ?? "", "198.51.100.4")).status).toBe(200);
+  });
+
+  it("does not share one address budget when the proxy chain hides the shopper", async () => {
+    const { app } = embedApp({
+      rateLimiter: createPilotRateLimiter({ embedClientLimit: 1, now: () => 1_000 }),
+    });
+    for (const session of SESSIONS) {
+      expect((await fromAddress(app, session, "172.31.255.1")).status).toBe(200);
+    }
+  });
+
+  it("answers checks above the daily quota but stores nothing more", async () => {
+    const usage = vi.fn(async () => true);
+    const observations = observationStore();
+    const saved = vi.spyOn(observations, "save");
+    const exceeded = vi.fn();
+    const { app } = embedApp({
+      pilotStore: pilotStore(usage),
+      shadowObservationStore: observations,
+      embedWriteQuota: createEmbedWriteQuota({ dailyLimit: 2, onExceeded: exceeded }),
+    });
+    // Reading the configuration stores nothing and does not use the quota.
+    const configResponse = await app.request(`/v1/integration/config?site=${SITE}`, {
+      headers: { Origin: ORIGIN },
+    });
+    expect(configResponse.status).toBe(200);
+    for (const session of SESSIONS) {
+      expect((await fromAddress(app, session, "203.0.113.7")).status).toBe(200);
+    }
+    const paused = await fromAddress(app, SESSION_A, "203.0.113.8");
+    expect(paused.status).toBe(200);
+    expect(paused.headers.get("X-Checkdrop-Observation")).toBe("paused");
+    expect(usage).toHaveBeenCalledTimes(2);
+    expect(saved).toHaveBeenCalledTimes(2);
+    expect(exceeded).toHaveBeenCalledTimes(1);
+    expect(exceeded).toHaveBeenCalledWith({
+      integrationId: "integration-1",
+      day: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      limit: 2,
+    });
+    const interaction = await app.request(
+      `/v1/assist/interactions?site=${SITE}&form=form-checkout&session=${SESSION_A}`,
+      {
+        method: "POST",
+        headers: { Origin: ORIGIN, "Content-Type": "text/plain;charset=UTF-8" },
+        body: JSON.stringify({
+          request_id: "0f8fad5b-d9cb-469f-a165-70867728950e",
+          event: "shown",
+        }),
+      },
+    );
+    expect(interaction.status).toBe(204);
+    expect(observations.interactions).toHaveLength(0);
   });
 });

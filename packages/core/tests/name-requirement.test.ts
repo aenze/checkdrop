@@ -37,3 +37,28 @@ describe("local required personal name", () => {
     expect(personNameRequirement("MUDr.", "part")).not.toBeNull();
   });
 });
+
+describe("names that only look like a company or a title", () => {
+  it.each([
+    "Matías Novák",
+    "Elías García",
+    "Tobías Svoboda",
+    "Jan Šas",
+    "Petr Ďvos",
+    "Ali Mba",
+    "Maria De",
+    "Jan Novák, MBA",
+  ])("accepts %s", (value) => {
+    expect(personNameRequirement(value)).toBeNull();
+  });
+  it.each([
+    ["Jan Novák a.s.", "Uveďte jméno a příjmení kontaktní osoby."],
+    ["Novák s.r.o.", "Uveďte jméno a příjmení kontaktní osoby."],
+    ["Stavby Novák, spol. s r.o.", "Uveďte jméno a příjmení kontaktní osoby."],
+    ["Bytové družstvo Lípa", "Uveďte jméno a příjmení kontaktní osoby."],
+    ["Ali MBA", "Doplňte jméno i příjmení, ať se doručení nezpozdí."],
+    ["Maria de", "Doplňte jméno i příjmení, ať se doručení nezpozdí."],
+  ])("still rejects %s", (value, message) => {
+    expect(personNameRequirement(value)).toBe(message);
+  });
+});

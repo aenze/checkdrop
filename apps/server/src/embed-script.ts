@@ -117,6 +117,9 @@ function checkdropEmbedRuntime(
   const active = new Map<string, AbortController>();
   // Request in flight per field, so change + focusout for the same value send it only once.
   const activeRequests = new Map<string, { fingerprint: string; value: string }>();
+  // Requests that were on their way when their form was reset. They still finish, so the check is
+  // recorded, but their answer is neither shown nor remembered as done.
+  const resetRequests = new WeakSet<AbortController>();
   const composingControls = new WeakSet<ValueControl>();
   // Offers shown before any request. Their interaction events wait for the server's request_id for
   // the same value and suggestion; unconfirmed events are dropped, never sent without an ID.
@@ -153,22 +156,32 @@ function checkdropEmbedRuntime(
   const checkoutSessionId = loadCheckoutSessionId(site);
 
   void loadConfig(loadedPath);
-  const pathTimer = window.setInterval(() => {
-    scanPurchases();
-    const nextPath = pagePath();
-    if (nextPath === loadedPath) return;
-    loadedPath = nextPath;
+  let pathTimer = startPathTimer();
+  window.addEventListener("pagehide", () => {
+    window.clearInterval(pathTimer);
     disposeCurrentObservation();
-    void loadConfig(nextPath);
-  }, 1_000);
-  window.addEventListener(
-    "pagehide",
-    () => {
-      window.clearInterval(pathTimer);
+  });
+  // A page restored by Back/Forward from the browser's cache keeps this script but not what
+  // pagehide stopped: start again, as on a new page.
+  window.addEventListener("pageshow", (event) => {
+    if (!(event as PageTransitionEvent).persisted) return;
+    window.clearInterval(pathTimer);
+    disposeCurrentObservation();
+    loadedPath = pagePath();
+    pathTimer = startPathTimer();
+    void loadConfig(loadedPath);
+  });
+
+  function startPathTimer() {
+    return window.setInterval(() => {
+      scanPurchases();
+      const nextPath = pagePath();
+      if (nextPath === loadedPath) return;
+      loadedPath = nextPath;
       disposeCurrentObservation();
-    },
-    { once: true },
-  );
+      void loadConfig(nextPath);
+    }, 1_000);
+  }
 
   async function loadConfig(path: string) {
     // Per tab, site and page: a config younger than 10 minutes activates at once from storage and
@@ -237,11 +250,12 @@ function checkdropEmbedRuntime(
       features?: unknown;
     },
   ) {
+    // A late answer for a page the customer has left must not change the current page.
+    if (path !== pagePath()) return;
     addressComponentsEnabled =
       Boolean(config.features) &&
       typeof config.features === "object" &&
       (config.features as { address_components?: unknown }).address_components === true;
-    if (path !== pagePath()) return;
     if (config.state !== "shadow") {
       disposeCurrentObservation();
       return;
@@ -879,6 +893,11 @@ function checkdropEmbedRuntime(
         if (target && !elementInsideRoot(target, field.root_selector)) continue;
         const formFields = fields.filter((candidate) => candidate.form_id === field.form_id);
         const control = firstControl(field.selector, field.root_selector);
+        // A search or newsletter form on the same page must not send the checkout's values.
+        const owner = control
+          ? ((control as { form?: unknown }).form ?? control.closest("form"))
+          : null;
+        if (owner && target instanceof HTMLFormElement && owner !== target) continue;
         if (
           field.canonical_field === "phone" &&
           field.validation_mode === "suggest" &&
@@ -899,8 +918,54 @@ function checkdropEmbedRuntime(
     document.addEventListener("click", onFinalClick, true);
     document.addEventListener("focusout", onControlEvent, true);
     document.addEventListener("submit", onSubmit, true);
+    // A page that sends its form by AJAX usually empties it with form.reset(). Whatever Checkdrop
+    // showed for the old values goes away with them, and the fields start from scratch.
+    const resetForm = (form: HTMLFormElement) => {
+      const inForm = (control: ValueControl) =>
+        (control as { form?: unknown }).form === form || control.closest("form") === form;
+      for (const control of nameErrors.keys()) if (inForm(control)) clearNameError(control);
+      for (const control of phoneErrors.keys()) if (inForm(control)) clearPhoneError(control);
+      for (const control of assistPrompts.keys()) if (inForm(control)) clearAssistPrompt(control);
+      for (const field of fields) {
+        const control = firstControl(field.selector, field.root_selector);
+        if (!control || !inForm(control)) continue;
+        const key = `${field.form_id}:${field.context}:${field.canonical_field}`;
+        clearTimeout(timers.get(key));
+        timers.delete(key);
+        const request = active.get(key);
+        if (request) resetRequests.add(request);
+        active.delete(key);
+        activeRequests.delete(key);
+        completedRequests.delete(key);
+        // An offer the customer already answered keeps waiting for its request_id.
+        for (const offer of [...(emailOffers.get(control)?.values() ?? [])])
+          if (offer.choice === "pending") dropEmailOffer(control, offer.original);
+        addressAnswers.delete(control);
+        declinedVillageStreets.delete(control);
+        villageNotes.delete(control);
+        liveFormattedPhones.delete(control);
+        touchedNameControls.delete(control);
+        acceptedNameValues.delete(control);
+        foreignWarnings.delete(`${field.form_id}:${field.context}`);
+        const acknowledged = `${normalizeLookup(field.form_id)}\u0000`;
+        for (const signature of acknowledgedForeignAddresses)
+          if (signature.startsWith(acknowledged)) acknowledgedForeignAddresses.delete(signature);
+      }
+    };
+    let observing = true;
+    const onReset = (event: Event) => {
+      const form = event.target;
+      if (!(form instanceof HTMLFormElement)) return;
+      // The browser restores the fields only after this event, and the page may still cancel it.
+      setTimeout(() => {
+        if (observing && !event.defaultPrevented) resetForm(form);
+      }, 0);
+    };
+    document.addEventListener("reset", onReset, true);
     return () => {
+      observing = false;
       disposeCheckoutTracking();
+      document.removeEventListener("reset", onReset, true);
       document.removeEventListener("focusin", onControlFocus, true);
       document.removeEventListener("keydown", onControlKeyDown, true);
       document.removeEventListener("input", onControlEvent, true);
@@ -948,7 +1013,7 @@ function checkdropEmbedRuntime(
         const channel = value.event === "purchase_velkoobchod" ? "b2b" : "b2c";
         if (value.customer_type && value.customer_type !== channel) continue;
         const body = {
-          event_id: crypto.randomUUID(),
+          event_id: randomUuid(),
           event: "purchase_reported",
           source: stored.source === "test" ? "test" : "customer",
           reason: "none",
@@ -961,7 +1026,7 @@ function checkdropEmbedRuntime(
         purchaseAttempts.set(value, attempts);
         void post("checkout", "/v1/checkout/events", stored.form, body, {
           keepalive: true,
-          signal: AbortSignal.timeout(2000),
+          signal: timeoutSignal(2000),
         })
           .then((response) => {
             if (!response.ok && attempts < 3) seenPurchases.delete(value);
@@ -980,7 +1045,7 @@ function checkdropEmbedRuntime(
     if (count >= 200) return;
     checkoutEventCounts.set(field.form_id, count + 1);
     try {
-      const eventId = crypto.randomUUID();
+      const eventId = randomUuid();
       const source =
         new URLSearchParams(location.search).get("checkdrop_test") === "1" ? "test" : "customer";
       if (event === "started" || event === "submit_attempt") {
@@ -1013,7 +1078,7 @@ function checkdropEmbedRuntime(
             : field.canonical_field,
           context: field.context,
         },
-        { keepalive: true, signal: AbortSignal.timeout(2000) },
+        { keepalive: true, signal: timeoutSignal(2000) },
       ).catch(() => {});
     } catch {
       /* Analytics must never interfere with checkout. */
@@ -1163,14 +1228,16 @@ function checkdropEmbedRuntime(
     value: string,
     delay: number,
   ) {
-    if (!conditionMatches(field.condition_key, fields)) return;
-    if (!value.trim() && field.canonical_field === "phone") return;
-    if (!value.trim() && !field.required) return;
     const key = `${formId}:${field.context}:${field.canonical_field}`;
-    const startedAt = timingNow();
+    // A newer value always cancels the check still waiting for its delay, also when the newer
+    // value itself is not checked (an emptied field): the old value must not be sent afterwards.
     const previousTimer = timers.get(key);
     if (previousTimer) clearTimeout(previousTimer);
     timers.delete(key);
+    if (!conditionMatches(field.condition_key, fields)) return;
+    if (!value.trim() && field.canonical_field === "phone") return;
+    if (!value.trim() && !field.required) return;
+    const startedAt = timingNow();
     const inFlight = activeRequests.get(key);
     if (inFlight && active.has(key) && inFlight.value === value) {
       const request = validationRequest(field, fields, value);
@@ -1222,7 +1289,8 @@ function checkdropEmbedRuntime(
         keepalive: true,
         signal: controller.signal,
       });
-      if (response.ok) completedRequests.set(key, requestFingerprint);
+      const shown = !resetRequests.has(controller);
+      if (response.ok && shown) completedRequests.set(key, requestFingerprint);
       requestMs = elapsedSince(requestStartedAt);
       if (response.ok) outcome = control.value === value ? "no_match" : "aborted";
       const localOffer =
@@ -1246,6 +1314,7 @@ function checkdropEmbedRuntime(
           "company_id",
         ].includes(field.canonical_field) &&
         response.ok &&
+        shown &&
         control.value === value
       ) {
         const result = (await response.json()) as unknown;
@@ -1347,7 +1416,10 @@ function checkdropEmbedRuntime(
         } else if (["company_name", "company_id"].includes(field.canonical_field)) {
           const company = safeConfirmedCompany(result);
           if (company) {
-            applyCompanyData(formId, fields, control, company, requestId);
+            // Never fill in the company of an IČO the customer has changed in the meantime.
+            if (control.value === value) {
+              applyCompanyData(formId, fields, control, company, requestId);
+            }
           } else {
             const companies = safeCompanySuggestions(result);
             // A slower answer for an earlier, shorter IČO must not cover the finished one.
@@ -2600,7 +2672,7 @@ function checkdropEmbedRuntime(
       "aria-activedescendant",
     ];
     const previous = attributes.map((name) => [name, control.getAttribute(name)] as const);
-    panel.id = `checkdrop-options-${crypto.randomUUID()}`;
+    panel.id = `checkdrop-options-${randomUuid()}`;
     panel.setAttribute("role", "listbox");
     const options = Array.from(
       panel.querySelectorAll<HTMLButtonElement>("button.checkdrop-address-assist-option"),
@@ -3037,21 +3109,27 @@ function checkdropEmbedRuntime(
     try {
       const stored = window.sessionStorage.getItem(storageKey);
       if (stored && isUuidV4(stored)) return stored;
-      const created = createCheckoutSessionId();
+      const created = randomUuid();
       window.sessionStorage.setItem(storageKey, created);
       return created;
     } catch {
-      return createCheckoutSessionId();
+      return randomUuid();
     }
   }
 
-  function createCheckoutSessionId() {
+  /** crypto.randomUUID exists only on HTTPS pages; getRandomValues works on every page. */
+  function randomUuid() {
     if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
     bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
     const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"));
     return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
+  }
+
+  /** AbortSignal.timeout is missing in Safari before 16; without it the request has no deadline. */
+  function timeoutSignal(milliseconds: number): AbortSignal | null {
+    return typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(milliseconds) : null;
   }
 
   function isUuidV4(value: string) {

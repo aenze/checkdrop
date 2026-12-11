@@ -48,6 +48,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Server image
+        id: server
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -56,12 +57,12 @@ jobs:
           push: true
           tags: |
             ${{ steps.version.outputs.prefix }}-server:${{ steps.version.outputs.version }}
-            ${{ steps.version.outputs.prefix }}-server:latest
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.licenses=AGPL-3.0-only
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
       - name: Web image
+        id: web
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -73,16 +74,24 @@ jobs:
           push: true
           tags: |
             ${{ steps.version.outputs.prefix }}-web:${{ steps.version.outputs.version }}
-            ${{ steps.version.outputs.prefix }}-web:latest
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.licenses=AGPL-3.0-only
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
+      # The published compose.yaml pins both images to the digests pushed above, so a tag pushed
+      # again later cannot change what installations run.
       - name: Release files
+        env:
+          SERVER_DIGEST: ${{ steps.server.outputs.digest }}
+          WEB_DIGEST: ${{ steps.web.outputs.digest }}
         run: |
           mkdir -p release
           cp checkdrop compose.yaml install.sh release/
-          node scripts/release/manifest.mjs "${{ steps.version.outputs.version }}" "${{ steps.version.outputs.prefix }}" release
+          node scripts/release/manifest.mjs "${{ steps.version.outputs.version }}" "${{ steps.version.outputs.prefix }}" release "$SERVER_DIGEST" "$WEB_DIGEST"
+          grep -n '@sha256:' release/compose.yaml
+          # Both pinned images must be pullable by digest before anything is published.
+          docker buildx imagetools inspect "${{ steps.version.outputs.prefix }}-server@$SERVER_DIGEST" > /dev/null
+          docker buildx imagetools inspect "${{ steps.version.outputs.prefix }}-web@$WEB_DIGEST" > /dev/null
           (cd integrations/wordpress && zip -qr "../../release/checkdrop-wordpress-${{ steps.version.outputs.version }}.zip" checkdrop)
           node scripts/release/notes.mjs "${{ steps.version.outputs.version }}" > release/notes.md
       - name: GitHub release

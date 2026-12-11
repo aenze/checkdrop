@@ -7,6 +7,7 @@ import {
   createAdminWindowCounter,
   createPasswordWorkLimiter,
 } from "./admin-auth-limits.js";
+import { readBoundedBody } from "./bounded-body.js";
 import { clientAdmissionKey, createClientAddressResolver } from "./client-address.js";
 
 export const ADMIN_SESSION_COOKIE = "checkdrop_admin_session";
@@ -158,22 +159,10 @@ export function registerAdminAuthRoutes(app: Hono, options: AdminAuthOptions) {
   async function readBody(context: Context): Promise<Record<string, unknown> | null> {
     const declared = Number(context.req.header("Content-Length") ?? "0");
     if (declared > MAX_BODY_BYTES) return null;
-    const reader = context.req.raw.body?.getReader();
-    if (!reader) return null;
-    const chunks: Uint8Array[] = [];
-    let total = 0;
     try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        total += value.byteLength;
-        if (total > MAX_BODY_BYTES) {
-          await reader.cancel();
-          return null;
-        }
-        chunks.push(value);
-      }
-      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      const bytes = await readBoundedBody(context.req.raw.body, MAX_BODY_BYTES);
+      if (!bytes?.byteLength) return null;
+      const body = JSON.parse(new TextDecoder().decode(bytes));
       return body && typeof body === "object" && !Array.isArray(body) ? body : null;
     } catch {
       return null;

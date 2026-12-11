@@ -147,8 +147,7 @@ h2 {
   position: sticky;
   top: 0;
   z-index: 5;
-  background: rgba(10, 12, 17, 0.85);
-  backdrop-filter: blur(12px);
+  background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
 .nav .wrap {
@@ -584,7 +583,8 @@ h2 {
   font-size: 16px;
 }
 
-/* Fixes: hover (on devices that hover), focus or a click/tap turns the typed mistake into the fixed value */
+/* Fixes: hover (on devices that hover), or a click, tap, Enter or Space (the card is a toggle button)
+   turns the typed mistake into the fixed value. The hidden value is also hidden from screen readers. */
 .fixes {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -592,7 +592,7 @@ h2 {
 }
 .fix {
   background: var(--panel);
-  border: 1px solid rgba(242, 180, 65, 0.45);
+  border: 1px solid var(--line);
   border-radius: var(--r);
   padding: 22px 22px 20px;
   display: flex;
@@ -600,14 +600,10 @@ h2 {
   gap: 14px;
   cursor: pointer;
   outline: none;
-  transition:
-    border-color 0.25s,
-    background 0.25s;
+  transition: border-color 0.25s;
 }
-.fix:focus-visible,
 .fix.is-on {
-  border-color: rgba(70, 211, 138, 0.55);
-  background: linear-gradient(180deg, rgba(70, 211, 138, 0.06), transparent 70%), var(--panel);
+  border-color: var(--line-2);
 }
 .fix-top {
   display: flex;
@@ -625,7 +621,6 @@ h2 {
     background 0.25s,
     color 0.25s;
 }
-.fix:focus-visible .ficon,
 .fix.is-on .ficon {
   background: var(--green-soft);
   color: var(--green);
@@ -644,11 +639,9 @@ h2 {
   color: var(--green);
   display: none;
 }
-.fix:focus-visible .st-bad,
 .fix.is-on .st-bad {
   display: none;
 }
-.fix:focus-visible .st-ok,
 .fix.is-on .st-ok {
   display: inline;
 }
@@ -664,7 +657,8 @@ h2 {
   line-height: 1.4;
   transition:
     opacity 0.25s,
-    transform 0.25s;
+    transform 0.25s,
+    visibility 0.25s;
 }
 .fix .was {
   color: var(--amber);
@@ -676,22 +670,22 @@ h2 {
   inset: 0;
   color: var(--text);
   opacity: 0;
+  visibility: hidden;
   transform: translateY(6px);
 }
-.fix:focus-visible .was,
 .fix.is-on .was {
   opacity: 0;
+  visibility: hidden;
   transform: translateY(-6px);
 }
-.fix:focus-visible .now,
 .fix.is-on .now {
   opacity: 1;
+  visibility: visible;
   transform: none;
 }
 @media (hover: hover) {
   .fix:hover {
-    border-color: rgba(70, 211, 138, 0.55);
-    background: linear-gradient(180deg, rgba(70, 211, 138, 0.06), transparent 70%), var(--panel);
+    border-color: var(--line-2);
   }
   .fix:hover .ficon {
     background: var(--green-soft);
@@ -705,10 +699,12 @@ h2 {
   }
   .fix:hover .was {
     opacity: 0;
+    visibility: hidden;
     transform: translateY(-6px);
   }
   .fix:hover .now {
     opacity: 1;
+    visibility: visible;
     transform: none;
   }
 }
@@ -780,7 +776,7 @@ h2 {
 
 /* Product */
 .product {
-  background: linear-gradient(180deg, var(--panel) 0%, var(--bg) 100%);
+  background: var(--panel);
 }
 .frame {
   border: 1px solid var(--line-2);
@@ -851,7 +847,6 @@ h2 {
 }
 .way.is-main {
   border-color: rgba(61, 123, 255, 0.6);
-  background: linear-gradient(180deg, rgba(61, 123, 255, 0.08), transparent 60%), var(--panel);
 }
 .way h3 {
   font-size: 24px;
@@ -1182,6 +1177,7 @@ h2 {
   color: var(--dim);
 }
 .inquiry-note a,
+.inquiry-status a,
 .inquiry-consent a,
 .cta small a {
   color: inherit;

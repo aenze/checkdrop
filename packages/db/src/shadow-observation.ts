@@ -106,6 +106,29 @@ export interface ShadowObservationListPage {
   readonly summary: ShadowObservationSummary;
 }
 
+/** At most this many newest observations are returned per case; the count stays exact. */
+export const MAX_SHADOW_CASE_OBSERVATIONS = 200;
+
+/** One customer case: every observation of one checkout session, or a single ungrouped one. */
+export interface ShadowObservationCase {
+  /** `session:<checkout_session_ref>` or `observation:<id>`; stable across pages and refreshes. */
+  readonly key: string;
+  readonly checkoutSessionRef: string | null;
+  /** Newest observation of the case within the site, form and time scope. */
+  readonly latestCreatedAt: Date;
+  /** All observations of the case within that scope, even beyond the returned ones. */
+  readonly observationCount: number;
+  /** Newest first, at most MAX_SHADOW_CASE_OBSERVATIONS. */
+  readonly observations: readonly StoredShadowObservation[];
+}
+
+export interface ShadowObservationCasePage {
+  readonly cases: readonly ShadowObservationCase[];
+  /** Number of customer cases selected by the active filters. */
+  readonly total: number;
+  readonly summary: ShadowObservationSummary;
+}
+
 export interface ShadowObservationListOptions {
   readonly offset: number;
   readonly limit: number;
@@ -133,6 +156,16 @@ export interface ShadowObservationStore {
     now: Date,
     options: ShadowObservationListOptions,
   ): Promise<ShadowObservationListPage>;
+  /**
+   * Pages whole customer cases, newest case activity first. A case is selected when any of its
+   * observations matches the filters; it is returned with all its observations in the site, form
+   * and time scope, so a case never spans two pages.
+   */
+  listCases?(
+    projectRef: string,
+    now: Date,
+    options: ShadowObservationListOptions,
+  ): Promise<ShadowObservationCasePage>;
   deleteExpired(now: Date): Promise<number>;
   close(): Promise<void>;
 }
@@ -165,7 +198,6 @@ interface ShadowObservationRow {
 
 interface ShadowSummaryRow {
   total: string;
-  filtered_total: string;
   proposed_changes: string;
   review_required: string;
   average_duration_ms: string | null;
@@ -183,6 +215,17 @@ interface ShadowCaseRow {
 
 interface ShadowCaseCountRow {
   total: string;
+}
+
+interface ShadowCasePageRow {
+  case_key: string;
+  latest_created_at: Date;
+  observation_count: string;
+  total_cases: string;
+}
+
+interface ShadowCaseObservationRow extends ShadowObservationRow {
+  case_key: string;
 }
 
 const observationColumns = `observation.id, observation.request_id, observation.operation,
@@ -341,21 +384,107 @@ export function createPostgresShadowObservationStore(
       }
     },
 
+    async listCases(projectRef, now, options) {
+      const filter = buildShadowFilter(projectRef, now, options, "observation", searchIndex, {
+        caseLevelSearch: true,
+      });
+      const caseKey = shadowCaseKey("observation");
+      const offsetIndex = filter.values.length + 1;
+      const limitIndex = filter.values.length + 2;
+      // One pass over the scope: a case qualifies when any of its observations matches; its
+      // activity and count include all its observations, so the order matches what is shown.
+      const cases = `WITH scoped AS (
+           SELECT ${caseKey} AS case_key, observation.created_at, (${filter.matchSql}) AS matches
+           FROM app.shadow_observations AS observation
+           WHERE ${filter.scopeSql}
+         ), cases AS (
+           SELECT case_key, max(created_at) AS latest_created_at, count(*) AS observation_count
+           FROM scoped
+           GROUP BY case_key
+           HAVING bool_or(matches)
+         )`;
+      const [casePage, summary] = await Promise.all([
+        pool.query<ShadowCasePageRow>(
+          `${cases}
+           SELECT case_key, latest_created_at, observation_count::text,
+                  count(*) OVER ()::text AS total_cases
+           FROM cases
+           ORDER BY latest_created_at DESC, case_key DESC
+           OFFSET $${offsetIndex} LIMIT $${limitIndex}`,
+          [...filter.values, options.offset, options.limit],
+        ),
+        loadSummary(pool, projectRef, now, options, searchIndex),
+      ]);
+      let total = Number(casePage.rows[0]?.total_cases ?? 0);
+      if (casePage.rows.length === 0 && options.offset > 0) {
+        // Past the last page the window count has no row to ride on.
+        const count = await pool.query<ShadowCaseCountRow>(
+          `${cases} SELECT count(*)::text AS total FROM cases`,
+          filter.values,
+        );
+        total = Number(count.rows[0]?.total ?? 0);
+      }
+      const sessionRefs: string[] = [];
+      const observationIds: string[] = [];
+      for (const row of casePage.rows) {
+        if (row.case_key.startsWith("observation:")) {
+          observationIds.push(row.case_key.slice("observation:".length));
+        } else sessionRefs.push(row.case_key);
+      }
+      const byCase = new Map<string, StoredShadowObservation[]>();
+      if (casePage.rows.length > 0) {
+        // Only the scope applies here, so every selected case comes back complete. Session and
+        // single-observation keys are matched separately so both can use an index.
+        const sessionIndex = filter.scopeValueCount + 1;
+        const idIndex = filter.scopeValueCount + 2;
+        const limitPerCase = filter.scopeValueCount + 3;
+        const details = await pool.query<ShadowCaseObservationRow>(
+          `SELECT ranked.* FROM (
+             SELECT ${observationColumns}, ${caseKey} AS case_key,
+                    row_number() OVER (
+                      PARTITION BY ${caseKey}
+                      ORDER BY observation.created_at DESC, observation.id DESC
+                    ) AS case_position
+             FROM app.shadow_observations AS observation
+             LEFT JOIN app.integration_forms AS form ON form.id = observation.form_id
+             WHERE ${filter.scopeSql}
+               AND (observation.checkout_session_ref = ANY($${sessionIndex}::text[])
+                    OR (observation.checkout_session_ref IS NULL
+                        AND observation.id = ANY($${idIndex}::text[])))
+           ) AS ranked
+           WHERE ranked.case_position <= $${limitPerCase}
+           ORDER BY ranked.created_at DESC, ranked.id DESC`,
+          [
+            ...filter.values.slice(0, filter.scopeValueCount),
+            sessionRefs,
+            observationIds,
+            MAX_SHADOW_CASE_OBSERVATIONS,
+          ],
+        );
+        for (const row of details.rows) {
+          const current = byCase.get(row.case_key) ?? [];
+          current.push(mapObservation(row, cipher));
+          byCase.set(row.case_key, current);
+        }
+      }
+      return {
+        cases: casePage.rows.map((row) => {
+          const ungrouped = row.case_key.startsWith("observation:");
+          return {
+            key: ungrouped ? row.case_key : `session:${row.case_key}`,
+            checkoutSessionRef: ungrouped ? null : row.case_key,
+            latestCreatedAt: row.latest_created_at,
+            observationCount: Number(row.observation_count),
+            observations: byCase.get(row.case_key) ?? [],
+          };
+        }),
+        total,
+        summary,
+      };
+    },
+
     async list(projectRef, now, options) {
       const caseFilter = buildShadowFilter(projectRef, now, options, "observation", searchIndex);
-      const summaryScope = buildShadowFilter(
-        projectRef,
-        now,
-        { ...options, filter: "all" },
-        "observation",
-        searchIndex,
-      );
-      const selectedSummaryCondition =
-        options.filter === "changed"
-          ? "changed"
-          : options.filter === "review"
-            ? "result_class IN ('risky', 'invalid', 'unknown')"
-            : "TRUE";
       const offsetIndex = caseFilter.values.length + 1;
       const limitIndex = caseFilter.values.length + 2;
       const caseKey = shadowCaseKey("observation");
@@ -376,22 +505,7 @@ export function createPostgresShadowObservationStore(
            WHERE ${caseFilter.sql}`,
           caseFilter.values,
         ),
-        pool.query<ShadowSummaryRow>(
-          `SELECT
-             count(*)::text AS total,
-             count(*) FILTER (WHERE ${selectedSummaryCondition})::text AS filtered_total,
-             count(*) FILTER (WHERE changed)::text AS proposed_changes,
-             count(*) FILTER (WHERE result_class IN ('risky', 'invalid', 'unknown'))::text AS review_required,
-             avg(duration_ms)::text AS average_duration_ms,
-             percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms)::text AS p95_duration_ms,
-             count(*) FILTER (WHERE assist_shown_at IS NOT NULL)::text AS assist_shown,
-             count(*) FILTER (WHERE assist_outcome = 'applied')::text AS assist_applied,
-             count(*) FILTER (WHERE assist_outcome = 'kept')::text AS assist_kept,
-             count(*) FILTER (WHERE assist_outcome = 'undone')::text AS assist_undone
-           FROM app.shadow_observations AS observation
-           WHERE ${summaryScope.sql}`,
-          summaryScope.values,
-        ),
+        loadSummary(pool, projectRef, now, options, searchIndex),
       ]);
       const selectedCaseKeys = casePage.rows.map((row) => row.case_key);
       const detailOptions: ShadowObservationListOptions = {
@@ -425,21 +539,10 @@ export function createPostgresShadowObservationStore(
                         observation.id DESC`,
               [...detailScope.values, selectedCaseKeys],
             );
-      const aggregate = summary.rows[0];
       return {
         observations: observations.rows.map((row) => mapObservation(row, cipher)),
         total: Number(caseCount.rows[0]?.total ?? 0),
-        summary: {
-          total: Number(aggregate?.total ?? 0),
-          proposedChanges: Number(aggregate?.proposed_changes ?? 0),
-          reviewRequired: Number(aggregate?.review_required ?? 0),
-          averageDurationMs: roundedMetric(aggregate?.average_duration_ms),
-          p95DurationMs: roundedMetric(aggregate?.p95_duration_ms),
-          assistShown: Number(aggregate?.assist_shown ?? 0),
-          assistApplied: Number(aggregate?.assist_applied ?? 0),
-          assistKept: Number(aggregate?.assist_kept ?? 0),
-          assistUndone: Number(aggregate?.assist_undone ?? 0),
-        },
+        summary,
       };
     },
 
@@ -471,21 +574,83 @@ function shadowCaseKey(alias: string): string {
   return `COALESCE(${alias}.checkout_session_ref, 'observation:' || ${alias}.id)`;
 }
 
+interface ShadowFilter {
+  /** Scope and match conditions together: the observations that match the filters. */
+  readonly sql: string;
+  /** Project, expiry, site, form, case and time; uses only the first scopeValueCount values. */
+  readonly scopeSql: string;
+  /** Row conditions of the filters (result, field, response, checkout state), or TRUE. */
+  readonly matchSql: string;
+  readonly values: unknown[];
+  readonly scopeValueCount: number;
+}
+
 function buildShadowFilter(
   projectRef: string,
   now: Date,
   options: ShadowObservationListOptions,
   alias: string,
   searchIndex: ReturnType<typeof createShadowObservationSearchIndex>,
-): { readonly sql: string; readonly values: unknown[] } {
+  { caseLevelSearch = false }: { readonly caseLevelSearch?: boolean } = {},
+): ShadowFilter {
   const column = (name: string) => `${alias}.${name}`;
   const values: unknown[] = [projectRef, now];
-  const clauses = [`${column("project_ref")} = $1`, `${column("expires_at")} > $2`];
   const parameter = (value: unknown) => {
     values.push(value);
     return `$${values.length}`;
   };
 
+  // Scope first, so its parameters are a prefix that a scope-only query can reuse.
+  const scope = [`${column("project_ref")} = $1`, `${column("expires_at")} > $2`];
+  if (options.clientName) {
+    scope.push(`${column("client_name")} = ${parameter(options.clientName)}`);
+  }
+  if (options.formId) scope.push(`${column("form_id")} = ${parameter(options.formId)}`);
+  if (options.checkoutSessionRef) {
+    scope.push(`${column("checkout_session_ref")} = ${parameter(options.checkoutSessionRef)}`);
+  }
+  if (options.search) {
+    const normalizedSearch = options.search.trim().toLocaleLowerCase("cs-CZ");
+    const queryTokens = searchIndex?.queryTokens(normalizedSearch) ?? [];
+    const searchConditions: string[] = [];
+    if (queryTokens.length > 0) {
+      searchConditions.push(
+        `search_observation.search_index_version = 1 AND search_observation.search_tokens @> ${parameter(queryTokens)}::text[]`,
+      );
+    }
+    if (/^[a-f0-9]{2,64}$/.test(normalizedSearch)) {
+      searchConditions.push(
+        `search_observation.checkout_session_ref LIKE ${parameter(`${normalizedSearch}%`)}`,
+      );
+    }
+    const matched = searchConditions.map((condition) => `(${condition})`).join(" OR ");
+    scope.push(
+      searchConditions.length === 0
+        ? "FALSE"
+        : caseLevelSearch
+          ? // Finds the matching cases once through the blind index instead of once per row.
+            `${shadowCaseKey(alias)} IN (
+             SELECT ${shadowCaseKey("search_observation")}
+             FROM app.shadow_observations AS search_observation
+             WHERE search_observation.project_ref = $1
+               AND search_observation.expires_at > $2
+               AND (${matched})
+           )`
+          : `EXISTS (
+             SELECT 1
+             FROM app.shadow_observations AS search_observation
+             WHERE search_observation.project_ref = ${column("project_ref")}
+               AND search_observation.expires_at > $2
+               AND ${shadowCaseKey("search_observation")} = ${shadowCaseKey(alias)}
+               AND (${matched})
+           )`,
+    );
+  }
+  if (options.from) scope.push(`${column("created_at")} >= ${parameter(options.from)}`);
+  if (options.to) scope.push(`${column("created_at")} <= ${parameter(options.to)}`);
+  const scopeValueCount = values.length;
+
+  const clauses: string[] = [];
   if (options.filter === "changed") clauses.push(column("changed"));
   if (options.checkoutOutcome) {
     clauses.push(`COALESCE((SELECT CASE
@@ -513,44 +678,59 @@ function buildShadowFilter(
   } else if (options.assistOutcome) {
     clauses.push(`${column("assist_outcome")} = ${parameter(options.assistOutcome)}`);
   }
-  if (options.clientName) {
-    clauses.push(`${column("client_name")} = ${parameter(options.clientName)}`);
-  }
-  if (options.formId) clauses.push(`${column("form_id")} = ${parameter(options.formId)}`);
-  if (options.checkoutSessionRef) {
-    clauses.push(`${column("checkout_session_ref")} = ${parameter(options.checkoutSessionRef)}`);
-  }
-  if (options.search) {
-    const normalizedSearch = options.search.trim().toLocaleLowerCase("cs-CZ");
-    const queryTokens = searchIndex?.queryTokens(normalizedSearch) ?? [];
-    const searchConditions: string[] = [];
-    if (queryTokens.length > 0) {
-      searchConditions.push(
-        `search_observation.search_index_version = 1 AND search_observation.search_tokens @> ${parameter(queryTokens)}::text[]`,
-      );
-    }
-    if (/^[a-f0-9]{2,64}$/.test(normalizedSearch)) {
-      searchConditions.push(
-        `search_observation.checkout_session_ref LIKE ${parameter(`${normalizedSearch}%`)}`,
-      );
-    }
-    clauses.push(
-      searchConditions.length === 0
-        ? "FALSE"
-        : `EXISTS (
-             SELECT 1
-             FROM app.shadow_observations AS search_observation
-             WHERE search_observation.project_ref = ${column("project_ref")}
-               AND search_observation.expires_at > $2
-               AND ${shadowCaseKey("search_observation")} = ${shadowCaseKey(alias)}
-               AND (${searchConditions.map((condition) => `(${condition})`).join(" OR ")})
-           )`,
-    );
-  }
-  if (options.from) clauses.push(`${column("created_at")} >= ${parameter(options.from)}`);
-  if (options.to) clauses.push(`${column("created_at")} <= ${parameter(options.to)}`);
 
-  return { sql: clauses.join(" AND "), values };
+  return {
+    sql: [...scope, ...clauses].join(" AND "),
+    scopeSql: scope.join(" AND "),
+    matchSql: clauses.length > 0 ? clauses.join(" AND ") : "TRUE",
+    values,
+    scopeValueCount,
+  };
+}
+
+async function loadSummary(
+  pool: Pool,
+  projectRef: string,
+  now: Date,
+  options: ShadowObservationListOptions,
+  searchIndex: ReturnType<typeof createShadowObservationSearchIndex>,
+): Promise<ShadowObservationSummary> {
+  // Detailed filters scope the metrics; the changed/review tab does not.
+  const scope = buildShadowFilter(
+    projectRef,
+    now,
+    { ...options, filter: "all" },
+    "observation",
+    searchIndex,
+    { caseLevelSearch: true },
+  );
+  const result = await pool.query<ShadowSummaryRow>(
+    `SELECT
+       count(*)::text AS total,
+       count(*) FILTER (WHERE changed)::text AS proposed_changes,
+       count(*) FILTER (WHERE result_class IN ('risky', 'invalid', 'unknown'))::text AS review_required,
+       avg(duration_ms)::text AS average_duration_ms,
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms)::text AS p95_duration_ms,
+       count(*) FILTER (WHERE assist_shown_at IS NOT NULL)::text AS assist_shown,
+       count(*) FILTER (WHERE assist_outcome = 'applied')::text AS assist_applied,
+       count(*) FILTER (WHERE assist_outcome = 'kept')::text AS assist_kept,
+       count(*) FILTER (WHERE assist_outcome = 'undone')::text AS assist_undone
+     FROM app.shadow_observations AS observation
+     WHERE ${scope.sql}`,
+    scope.values,
+  );
+  const aggregate = result.rows[0];
+  return {
+    total: Number(aggregate?.total ?? 0),
+    proposedChanges: Number(aggregate?.proposed_changes ?? 0),
+    reviewRequired: Number(aggregate?.review_required ?? 0),
+    averageDurationMs: roundedMetric(aggregate?.average_duration_ms),
+    p95DurationMs: roundedMetric(aggregate?.p95_duration_ms),
+    assistShown: Number(aggregate?.assist_shown ?? 0),
+    assistApplied: Number(aggregate?.assist_applied ?? 0),
+    assistKept: Number(aggregate?.assist_kept ?? 0),
+    assistUndone: Number(aggregate?.assist_undone ?? 0),
+  };
 }
 
 function mapObservation(

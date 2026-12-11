@@ -21,20 +21,20 @@ import CheckoutOutcomeIcon from "./CheckoutOutcomeIcon";
 import { type CaseCheckout, CaseCheckoutDetail } from "./case-checkout";
 import { startMonitorPolling } from "./monitor-polling";
 import {
+  type AssistOutcomeFilter,
+  type CheckoutOutcomeFilter,
+  type MonitorUrlState,
+  monitorUrlSearch,
+  type ObservationOperation,
+  type ObservationStatus,
+  type PeriodFilter,
+  readMonitorUrlState,
+} from "./monitor-url-state";
+import {
+  casesFromServer,
   type GroupedShadowObservationCase,
-  groupObservationsByCase,
+  type ServerObservationCase,
 } from "./shadow-monitor-grouping";
-
-type MonitorFilter = "all" | "changed" | "review";
-type ObservationStatus = "valid" | "correctable" | "risky" | "invalid" | "unknown";
-type ObservationOperation =
-  | "name.validate"
-  | "email.validate"
-  | "phone.validate"
-  | "address.validate"
-  | "company_id.validate";
-type AssistOutcomeFilter = "shown_only" | "applied" | "kept" | "undone" | "none";
-type PeriodFilter = "24h" | "7d" | "30d" | "90d";
 
 interface MonitorSite {
   readonly id: string;
@@ -42,17 +42,10 @@ interface MonitorSite {
   readonly client_name: string;
 }
 
-interface MonitorQuery {
-  readonly checkoutOutcome: string;
-  /** Integration client identifier of one connected website, or "all". */
-  readonly clientName: string;
-  readonly filter: MonitorFilter;
-  readonly operation: ObservationOperation | "all";
-  readonly resultClass: ObservationStatus | "all";
-  readonly assistOutcome: AssistOutcomeFilter | "all";
-  readonly period: PeriodFilter;
-  readonly formId: string | null;
+interface MonitorQuery extends Omit<MonitorUrlState, "page"> {
   readonly search: string;
+  /** Upper time bound that keeps pages after the first fixed while new cases arrive. */
+  readonly to: string | null;
 }
 
 interface ShadowObservation {
@@ -82,10 +75,11 @@ interface ShadowObservation {
   readonly expires_at: string;
 }
 
-interface ShadowObservationList {
-  readonly object: "shadow_observation_list";
+interface ShadowObservationCaseList {
+  readonly object: "shadow_observation_case_list";
   readonly request_id: string;
-  readonly data: readonly ShadowObservation[];
+  readonly as_of: string;
+  readonly data: readonly ServerObservationCase<ShadowObservation>[];
   readonly summary: {
     readonly total: number;
     readonly proposed_changes: number;
@@ -107,9 +101,10 @@ interface ShadowObservationList {
 
 type ShadowObservationCase = GroupedShadowObservationCase<ShadowObservation>;
 
-const emptyPayload: ShadowObservationList = {
-  object: "shadow_observation_list",
+const emptyPayload: ShadowObservationCaseList = {
+  object: "shadow_observation_case_list",
   request_id: "",
+  as_of: "",
   data: [],
   summary: {
     total: 0,
@@ -147,28 +142,79 @@ export default function ShadowMonitor() {
     desktop.addEventListener("change", sync);
     return () => desktop.removeEventListener("change", sync);
   }, []);
-  const [payload, setPayload] = useState<ShadowObservationList>(emptyPayload);
-  const [filter, setFilter] = useState<MonitorFilter>("all");
-  const [operation, setOperation] = useState<ObservationOperation | "all">("all");
-  const [resultClass, setResultClass] = useState<ObservationStatus | "all">("all");
-  const [assistOutcome, setAssistOutcome] = useState<AssistOutcomeFilter | "all">("all");
-  const [period, setPeriod] = useState<PeriodFilter>("7d");
-  const [checkoutOutcome, setCheckoutOutcome] = useState("all");
-  const [clientName, setClientName] = useState("all");
+  const [payload, setPayload] = useState<ShadowObservationCaseList>(emptyPayload);
+  // The page is client-only, so the link's filters are read before the first request.
+  const [initial] = useState(() => readMonitorUrlState(window.location.search));
+  const [filter, setFilter] = useState(initial.filter);
+  const [operation, setOperation] = useState(initial.operation);
+  const [resultClass, setResultClass] = useState(initial.resultClass);
+  const [assistOutcome, setAssistOutcome] = useState(initial.assistOutcome);
+  const [period, setPeriod] = useState(initial.period);
+  const [checkoutOutcome, setCheckoutOutcome] = useState(initial.checkoutOutcome);
+  const [clientName, setClientName] = useState(initial.clientName);
   const [sites, setSites] = useState<readonly MonitorSite[]>([]);
-  const [formId, setFormId] = useState<string | null>(null);
+  const [formId, setFormId] = useState(initial.formId);
   const [searchText, setSearchText] = useState("");
   const [search, setSearch] = useState("");
   const [expandedCases, setExpandedCases] = useState<ReadonlySet<string>>(() => new Set());
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(initial.page);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(true);
   const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
   const [manualRefreshAt, setManualRefreshAt] = useState(0);
   const [checkouts, setCheckouts] = useState<CaseCheckout[]>([]);
   const [checkoutError, setCheckoutError] = useState(false);
+  // Page 1 is live. Later pages keep the time of the list they continue (`to`), so new cases
+  // do not push rows from page to page while polling. Refs, so setting them never refetches.
+  const latestAsOf = useRef<string | null>(null);
+  const snapshotAt = useRef<string | null>(null);
+  const replaceUrl = useRef(true);
+  const urlState: MonitorUrlState = {
+    page,
+    filter,
+    operation,
+    resultClass,
+    assistOutcome,
+    checkoutOutcome,
+    period,
+    clientName,
+    formId,
+  };
+  const urlSearch = monitorUrlSearch(urlState);
+  useEffect(() => {
+    if (urlSearch === window.location.search) return;
+    const url = `${window.location.pathname}${urlSearch}${window.location.hash}`;
+    // The first sync only tidies the opened link; every later change is one Back step.
+    if (replaceUrl.current) window.history.replaceState(null, "", url);
+    else window.history.pushState(null, "", url);
+    replaceUrl.current = false;
+  }, [urlSearch]);
+  useEffect(() => {
+    replaceUrl.current = false;
+    const restore = () => {
+      const state = readMonitorUrlState(window.location.search);
+      snapshotAt.current = null;
+      setFilter(state.filter);
+      setOperation(state.operation);
+      setResultClass(state.resultClass);
+      setAssistOutcome(state.assistOutcome);
+      setCheckoutOutcome(state.checkoutOutcome);
+      setPeriod(state.period);
+      setClientName(state.clientName);
+      setFormId(state.formId);
+      setPage(state.page);
+    };
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
+  function goToPage(nextPage: number) {
+    // Continue exactly the list on screen; page 1 goes back to live data.
+    snapshotAt.current = nextPage > 1 ? (snapshotAt.current ?? latestAsOf.current) : null;
+    setPage(nextPage);
+  }
+  const visibleCases = casesFromServer(payload.data);
   const sessionKey = [
-    ...new Set(payload.data.map((row) => row.checkout_session_ref).filter(Boolean)),
+    ...new Set(visibleCases.map((customerCase) => customerCase.sessionRef).filter(Boolean)),
   ]
     .sort()
     .join(",");
@@ -233,8 +279,9 @@ export default function ShadowMonitor() {
   useEffect(
     () =>
       startMonitorPolling({
-        load: (signal) =>
-          fetchShadowObservations(
+        load: (signal) => {
+          if (page === 1) snapshotAt.current = null;
+          return fetchObservationCases(
             page,
             {
               filter,
@@ -246,10 +293,15 @@ export default function ShadowMonitor() {
               search,
               checkoutOutcome,
               clientName,
+              to: page > 1 ? snapshotAt.current : null,
             },
             signal,
-          ),
+          );
+        },
         receive: (nextPayload) => {
+          latestAsOf.current = nextPayload.as_of;
+          // A link opened directly on a later page fixes it at its first load.
+          if (page > 1 && !snapshotAt.current) snapshotAt.current = nextPayload.as_of;
           setPayload(nextPayload);
           setError(null);
           setRefreshedAt(new Date(Math.max(Date.now(), manualRefreshAt)));
@@ -290,24 +342,19 @@ export default function ShadowMonitor() {
   }, [search, searchText]);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const initialPeriod = params.get("period");
-    if (["24h", "7d", "30d", "90d"].includes(initialPeriod ?? ""))
-      setPeriod(initialPeriod as PeriodFilter);
-    const initialOutcome = params.get("outcome");
-    if (["applied", "kept", "undone", "shown_only", "none"].includes(initialOutcome ?? ""))
-      setAssistOutcome(initialOutcome as AssistOutcomeFilter);
-    const initialSite = params.get("web");
-    if (initialSite && isClientName(initialSite)) setClientName(initialSite);
-  }, []);
+    // Only after a real answer: a shared link to page 3 must not fall to 1 before data loads.
+    if (payload.request_id && page > payload.pagination.pages) {
+      replaceUrl.current = true;
+      goToPage(payload.pagination.pages);
+    }
+  });
 
-  useEffect(() => {
-    if (page > payload.pagination.pages) setPage(payload.pagination.pages);
-  }, [page, payload.pagination.pages]);
-
-  const visibleCases = groupObservationsByCase(payload.data);
-  const siteOptions = monitorSiteOptions(sites, payload.data);
+  const siteOptions = monitorSiteOptions(
+    sites,
+    visibleCases.map((customerCase) => customerCase.clientName),
+  );
   const siteNames = new Map(siteOptions.map(([value, label]) => [value, label]));
+  const firstCase = (payload.pagination.page - 1) * payload.pagination.page_size + 1;
 
   function toggleCase(caseKey: string) {
     setExpandedCases((current) => {
@@ -326,7 +373,10 @@ export default function ShadowMonitor() {
       <MonitorTopbar
         refreshing={refreshing}
         refreshedAt={refreshedAt}
-        onRefresh={() => setManualRefreshAt(Date.now())}
+        onRefresh={() => {
+          snapshotAt.current = null;
+          setManualRefreshAt(Date.now());
+        }}
       />
       <AdminNavigation active="monitor" />
 
@@ -489,7 +539,7 @@ export default function ShadowMonitor() {
                   ]}
                   onChange={(value) => {
                     setPage(1);
-                    setCheckoutOutcome(value);
+                    setCheckoutOutcome(value as CheckoutOutcomeFilter | "all");
                   }}
                 />
                 <MonitorSelect
@@ -578,7 +628,12 @@ export default function ShadowMonitor() {
               <span className={refreshing ? "refresh-dot working" : "refresh-dot"} />
               {refreshing
                 ? t("Načítám", "Loading")
-                : t("Automatická obnova po 30 s", "Auto-refresh every 30 s")}
+                : page > 1 && snapshotAt.current
+                  ? t(
+                      `Stav k ${timeFormatter.format(new Date(snapshotAt.current))}, nové případy přibývají na 1. stránce`,
+                      `As of ${timeFormatter.format(new Date(snapshotAt.current))}; new cases appear on page 1`,
+                    )
+                  : t("Automatická obnova po 30 s", "Auto-refresh every 30 s")}
             </div>
           </header>
 
@@ -654,12 +709,25 @@ export default function ShadowMonitor() {
 
           <footer className="monitor-footer">
             <span>
-              {t(
-                `Zobrazeno ${numberFormatter.format(visibleCases.length)} případů z ${numberFormatter.format(payload.pagination.total)}`,
-                `Showing ${numberFormatter.format(visibleCases.length)} of ${numberFormatter.format(payload.pagination.total)} ${payload.pagination.total === 1 ? "case" : "cases"}`,
-              )}
+              {visibleCases.length === 0
+                ? t(
+                    `Zobrazeno 0 případů z ${numberFormatter.format(payload.pagination.total)}`,
+                    `Showing 0 of ${numberFormatter.format(payload.pagination.total)} cases`,
+                  )
+                : t(
+                    `Případy ${numberFormatter.format(firstCase)}–${numberFormatter.format(firstCase + visibleCases.length - 1)} z ${numberFormatter.format(payload.pagination.total)}`,
+                    `Cases ${numberFormatter.format(firstCase)}–${numberFormatter.format(firstCase + visibleCases.length - 1)} of ${numberFormatter.format(payload.pagination.total)}`,
+                  )}
             </span>
-            <MonitorPagination page={page} pages={payload.pagination.pages} onPage={setPage} />
+            <MonitorPagination
+              page={page}
+              pages={payload.pagination.pages}
+              onPage={(nextPage) => {
+                goToPage(nextPage);
+                // A new page starts at its first case, not where the previous one was left.
+                document.querySelector(".monitor-table-shell")?.scrollIntoView({ block: "start" });
+              }}
+            />
             <span>
               {t(
                 "Nové hodnoty jsou plné; starší maskované záznamy nelze zpětně obnovit",
@@ -884,8 +952,8 @@ function ObservationCaseCard({
         <span className="case-totals">
           <strong>
             {t(
-              `${numberFormatter.format(customerCase.observations.length)} kontrol`,
-              `${numberFormatter.format(customerCase.observations.length)} ${customerCase.observations.length === 1 ? "check" : "checks"}`,
+              `${numberFormatter.format(customerCase.observationCount)} kontrol`,
+              `${numberFormatter.format(customerCase.observationCount)} ${customerCase.observationCount === 1 ? "check" : "checks"}`,
             )}
           </strong>
           <small>{overview.note}</small>
@@ -950,6 +1018,14 @@ function ObservationCaseCard({
               </tbody>
             </table>
           </div>
+          {customerCase.observationCount > customerCase.observations.length ? (
+            <p className="case-detail-limit">
+              {t(
+                `Zobrazeno posledních ${numberFormatter.format(customerCase.observations.length)} z ${numberFormatter.format(customerCase.observationCount)} kontrol.`,
+                `Showing the latest ${numberFormatter.format(customerCase.observations.length)} of ${numberFormatter.format(customerCase.observationCount)} checks.`,
+              )}
+            </p>
+          ) : null}
         </section>
       ) : null}
     </article>
@@ -1317,17 +1393,19 @@ function operationField(operation: ShadowObservation["operation"]): {
   return { label: "IČO", tone: "company" };
 }
 
-async function fetchShadowObservations(
+async function fetchObservationCases(
   page: number,
   query: MonitorQuery,
   signal: AbortSignal,
-): Promise<ShadowObservationList> {
+): Promise<ShadowObservationCaseList> {
+  const until = query.to ? new Date(query.to).getTime() : Date.now();
   const params = new URLSearchParams({
     page: String(page),
     page_size: "25",
     filter: query.filter,
-    from: new Date(Date.now() - periodDurationMs(query.period)).toISOString(),
+    from: new Date(until - periodDurationMs(query.period)).toISOString(),
   });
+  if (query.to) params.set("to", query.to);
   if (query.operation !== "all") params.set("operation", query.operation);
   if (query.resultClass !== "all") params.set("result", query.resultClass);
   if (query.assistOutcome !== "all") params.set("assist_outcome", query.assistOutcome);
@@ -1337,8 +1415,8 @@ async function fetchShadowObservations(
 
   const searchActive = query.search.length >= 2;
   const endpoint = searchActive
-    ? "/checkdrop/v1/operator/observations/search"
-    : "/checkdrop/v1/operator/observations";
+    ? "/checkdrop/v1/operator/observation-cases/search"
+    : "/checkdrop/v1/operator/observation-cases";
   const response = await fetch(`${endpoint}?${params.toString()}`, {
     method: searchActive ? "POST" : "GET",
     headers: {
@@ -1366,9 +1444,10 @@ async function fetchShadowObservations(
         ),
     );
   }
-  const payload = (await response.json()) as ShadowObservationList;
+  const payload = (await response.json()) as ShadowObservationCaseList;
   if (
-    payload.object !== "shadow_observation_list" ||
+    payload.object !== "shadow_observation_case_list" ||
+    typeof payload.as_of !== "string" ||
     !Array.isArray(payload.data) ||
     !payload.summary ||
     !payload.pagination
@@ -1380,23 +1459,18 @@ async function fetchShadowObservations(
   return payload;
 }
 
-function isClientName(value: string): boolean {
-  return /^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$/.test(value) && /[A-Za-z]/.test(value);
-}
-
 /** Connected websites for the filter: saved integrations first, then any client seen only in data. */
 function monitorSiteOptions(
   sites: readonly MonitorSite[],
-  observations: readonly ShadowObservation[],
+  clientNames: readonly string[],
 ): readonly (readonly [string, string])[] {
   const options = new Map<string, string>();
   for (const site of [...sites].sort((left, right) =>
     left.name.localeCompare(right.name, intlLocale),
   ))
     options.set(site.client_name, site.name);
-  for (const observation of observations)
-    if (!options.has(observation.client_name))
-      options.set(observation.client_name, observation.client_name);
+  for (const clientName of clientNames)
+    if (!options.has(clientName)) options.set(clientName, clientName);
   return [...options.entries()];
 }
 

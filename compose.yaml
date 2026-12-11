@@ -60,6 +60,10 @@ services:
       NODE_ENV: production
       PORT: "8787"
       CHECKDROP_TRUSTED_PROXY_IPS: ${CHECKDROP_TRUSTED_PROXY_IPS:-${CHECKDROP_WEB_PROXY_IP:-172.31.255.2}}
+      # Shop-script limits; empty keeps the defaults (300 a minute per address, 200000 stored
+      # requests a day per shop), 0 turns one off.
+      CHECKDROP_EMBED_CLIENT_LIMIT: ${CHECKDROP_EMBED_CLIENT_LIMIT:-}
+      CHECKDROP_EMBED_DAILY_WRITES: ${CHECKDROP_EMBED_DAILY_WRITES:-}
       CHECKDROP_RELEASE: ${CHECKDROP_VERSION}
       CHECKDROP_DATABASE_URL: *database-url
       # Both default to CHECKDROP_PUBLIC_URL; set them in .env only when the API that shops embed

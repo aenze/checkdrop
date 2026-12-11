@@ -123,8 +123,13 @@ describe("pilot persistence", () => {
     const jobs = readFileSync(new URL("../../../apps/server/src/jobs.ts", import.meta.url), "utf8");
     const compose = readFileSync(new URL("../../../compose.yaml", import.meta.url), "utf8");
 
-    expect(cleanupCli).toContain("DELETE FROM app.shadow_observations WHERE expires_at <= now()");
-    expect(cleanupCli).not.toMatch(/input_value|proposed_value|request_body/i);
+    const retention = readFileSync(new URL("../src/retention.ts", import.meta.url), "utf8");
+
+    // Expired observations are deleted in batches by the store, usage and events by retention.ts.
+    expect(cleanupCli).toContain("observations.deleteExpired(now)");
+    expect(cleanupCli).toContain("pruneUsageAndCheckoutEvents(pool, now)");
+    for (const source of [cleanupCli, retention])
+      expect(source).not.toMatch(/input_value|proposed_value|request_body/i);
     // Every installation runs the daily cleanup in its own jobs service.
     expect(jobs).toContain("cleanup-shadow-observations-cli.js");
     expect(compose).toMatch(/\r?\n {2}jobs:\r?\n[\s\S]*command: \["node", "dist\/jobs.js"\]/);

@@ -351,7 +351,7 @@ async function searchCandidates(
   const postalCode = options.components
     ? componentPostalCode(options.components)
     : extractCzechPostalCode(input);
-  const inputHouseNumber = extractInputHouseNumber(normalized, postalCode);
+  const inputHouseNumber = extractInputHouseNumber(normalized);
   const candidateLimit = clamp(options.candidateLimit ?? 50, 5, 100);
   const limit = clamp(options.limit ?? 5, 1, 10);
   const selectCandidates = `SELECT
@@ -840,7 +840,7 @@ function scoreCandidate(
   const matchingTokens = [...inputTokens].filter((token) => candidateTokens.has(token)).length;
   const tokenCoverage = inputTokens.size > 0 ? matchingTokens / inputTokens.size : 0;
   let score = Number(candidate.trigram_similarity) * 0.65 + tokenCoverage * 0.25;
-  const inputHouseNumber = extractInputHouseNumber(normalizedInput, postalCode);
+  const inputHouseNumber = extractInputHouseNumber(normalizedInput);
 
   if (candidate.search_full === normalizedInput) {
     score += 0.2;
@@ -882,13 +882,11 @@ function scoreCandidate(
   };
 }
 
-function extractInputHouseNumber(
-  normalizedInput: string,
-  postalCode: string | null,
-): string | null {
+// A PSČ has five digits, so a token of at most four digits can never be one.
+function extractInputHouseNumber(normalizedInput: string): string | null {
   for (const token of normalizedInput.split(" ")) {
     const numeric = token.match(/^(\d{1,4})(?:\/\d{1,4}[a-z]?)?[a-z]?$/)?.[1];
-    if (numeric && numeric !== postalCode) return numeric;
+    if (numeric) return numeric;
   }
   return null;
 }

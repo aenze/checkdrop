@@ -60,7 +60,7 @@ const logo = `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="/frontpage/favicon.svg">
 <link rel="apple-touch-icon" href="/frontpage/apple-touch-icon.png">
-<link rel="stylesheet" href="/frontpage/novy.css?v=20261208-1">
+<link rel="stylesheet" href="/frontpage/novy.css?v=20261210-1">
 <style>
   .dev { padding: 80px 0 40px; max-width: 760px; }
   .dev h1 { font-size: clamp(36px, 4vw, 56px); line-height: 1.04; }
@@ -118,8 +118,7 @@ const logo = `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx
       <a href="/cs/#zachyti">Produkt</a>
       <a href="/cs/#cesty">Ceny</a>
       <a href="/cs/vyvojari/" style="color:var(--text)">Pro vývojáře</a>
-      <a class="nav-login" href="https://app.checkdrop.dev/integrations" aria-label="Přihlášení klientů"><span class="full">Přihlášení klientů</span><span class="short"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="7" r="3.2" stroke="currentColor" stroke-width="1.6"/><path d="M4 16.5c.8-2.8 3.1-4 6-4s5.2 1.2 6 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span></a>
-      <a class="btn btn-blue btn-sm" href="/cs/#poptavka"><span class="full">Chci Checkdrop</span><span class="short">Poptávka</span></a>
+      <a data-umami-event="inquiry_cta_click" data-umami-event-place="developers_nav" class="btn btn-blue btn-sm" href="/cs/#poptavka"><span class="full">Chci Checkdrop</span><span class="short">Poptávka</span></a>
       <div class="lang-switch" role="group" aria-label="Language / Jazyk"><a href="/developers/" lang="en" hreflang="en">EN</a><a href="/cs/vyvojari/" class="on" aria-current="page" lang="cs" hreflang="cs">CS</a></div>
     </nav>
   </div>
@@ -208,11 +207,11 @@ Content-Type: application/json
       <dt>Data adres</dt><dd>Každá instalace si registr RÚIAN stáhne přímo z&nbsp;ČÚZK, my ho nešíříme. RÚIAN ©&nbsp;ČÚZK, CC&nbsp;BY&nbsp;4.0.</dd>
     </dl>
     <div class="dev-actions">
-      <a class="btn btn-blue" href={GITHUB_URL}><Fragment set:html={iconGithub} />Kód na GitHubu</a>
+      <a data-umami-event="github_click" data-umami-event-place="developers" class="btn btn-blue" href={GITHUB_URL}><Fragment set:html={iconGithub} />Kód na GitHubu</a>
       <a class="btn btn-ghost" href={INSTALL_URL}>Návod k instalaci</a>
       <a class="btn btn-ghost" href={SELF_HOSTING_URL}>Provoz instalace</a>
     </div>
-    <p class="aside">Nechcete to provozovat sami? Nasadíme Checkdrop na váš server nebo hosting v EU a napojíme vaše formuláře. Jednorázově od 9&nbsp;900&nbsp;Kč bez DPH, provoz u nás za měsíční poplatek podle nabídky. <a href="/cs/#poptavka">Poptat nasazení</a></p>
+    <p class="aside">Nechcete to provozovat sami? Nasadíme Checkdrop na váš server nebo hosting v EU a napojíme vaše formuláře. Jednorázově od 9&nbsp;900&nbsp;Kč bez DPH, provoz u nás za měsíční poplatek podle nabídky. <a data-umami-event="inquiry_cta_click" data-umami-event-place="developers" href="/cs/#poptavka">Poptat nasazení</a></p>
   </section>
 </main>
 

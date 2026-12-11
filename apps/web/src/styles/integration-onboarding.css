@@ -36,13 +36,6 @@
   color: var(--green);
 }
 
-.pilot-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--blue-bright);
-}
-
 .integration-main {
   width: min(1480px, calc(100% - 82px));
   min-height: 100vh;

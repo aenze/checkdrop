@@ -16,13 +16,16 @@ import type {
   SaveIntegrationFieldInput,
   ShadowObservationAssistFilter,
   ShadowObservationFilter,
+  ShadowObservationListOptions,
   ShadowObservationOperation,
   ShadowObservationStatus,
   ShadowObservationStore,
+  StoredShadowObservation,
 } from "@checkdrop/db";
 import { IntegrationVersionConflict, normalizeIntegrationPath } from "@checkdrop/db";
 import type { Context, Hono } from "hono";
 import { generatePilotApiKey } from "./api-key.js";
+import { readBoundedBody } from "./bounded-body.js";
 import type { CustomerAuthorizer } from "./customer-authorization.js";
 import {
   FormScanError,
@@ -228,32 +231,22 @@ export function registerOperatorIntegrationRoutes(
   app.post("/v1/operator/observations/search", async (context) => {
     const operator = await authenticateOperator(context, dependencies);
     if (operator instanceof Response) return operator;
-    const body = await readOperatorJson(context);
-    if (body instanceof Response) return body;
-    if (!hasOnlyKeys(body, ["query"]) || typeof body.query !== "string") {
-      return operatorProblem(
-        context,
-        400,
-        msg(context, "Vyhledávání vyžaduje textový dotaz.", "Search requires a text query."),
-      );
-    }
-    const search = body.query.trim();
-    const hasControlCharacters = [...search].some((character) => {
-      const codePoint = character.codePointAt(0) ?? 0;
-      return codePoint < 32 || codePoint === 127;
-    });
-    if (search.length < 2 || search.length > 120 || hasControlCharacters) {
-      return operatorProblem(
-        context,
-        400,
-        msg(
-          context,
-          "Hledaný text musí mít 2–120 znaků.",
-          "The search text must be 2–120 characters long.",
-        ),
-      );
-    }
+    const search = await readObservationSearch(context);
+    if (search instanceof Response) return search;
     return listOperatorObservations(context, dependencies, now, search);
+  });
+
+  // Whole customer cases per page; the monitor uses these, the two above stay for other clients.
+  app.get("/v1/operator/observation-cases", async (context) => {
+    return listOperatorObservations(context, dependencies, now, undefined, "cases");
+  });
+
+  app.post("/v1/operator/observation-cases/search", async (context) => {
+    const operator = await authenticateOperator(context, dependencies);
+    if (operator instanceof Response) return operator;
+    const search = await readObservationSearch(context);
+    if (search instanceof Response) return search;
+    return listOperatorObservations(context, dependencies, now, search, "cases");
   });
 
   app.post("/v1/operator/integrations", async (context) => {
@@ -592,19 +585,25 @@ export function registerOperatorIntegrationRoutes(
       );
     }
     const scanUrl = typeof body.url === "string" ? body.url : form.formUrl;
+    const foreignPage = () =>
+      operatorProblem(
+        context,
+        409,
+        msg(
+          context,
+          "Skenovaná stránka musí být na doméně tohoto webu.",
+          "The scanned page must be on this website's domain.",
+        ),
+      );
+    // Refuse another domain before fetching it; the check after the scan still catches redirects.
+    if (typeof body.url === "string" && !sameOriginOrUnparsable(body.url, integration.formUrl)) {
+      return foreignPage();
+    }
     const scanId = randomId();
     try {
       const scan = await scanForm(scanUrl, requestLocale(context));
       if (new URL(scan.sanitizedUrl).origin !== new URL(integration.formUrl).origin) {
-        return operatorProblem(
-          context,
-          409,
-          msg(
-            context,
-            "Skenovaná stránka musí být na doméně tohoto webu.",
-            "The scanned page must be on this website's domain.",
-          ),
-        );
+        return foreignPage();
       }
       await operator.store.saveFormScan({
         id: scanId,
@@ -1194,16 +1193,75 @@ export function registerOperatorIntegrationRoutes(
   });
 }
 
+async function readObservationSearch(context: Context): Promise<string | Response> {
+  const body = await readOperatorJson(context);
+  if (body instanceof Response) return body;
+  if (!hasOnlyKeys(body, ["query"]) || typeof body.query !== "string") {
+    return operatorProblem(
+      context,
+      400,
+      msg(context, "Vyhledávání vyžaduje textový dotaz.", "Search requires a text query."),
+    );
+  }
+  const search = body.query.trim();
+  const hasControlCharacters = [...search].some((character) => {
+    const codePoint = character.codePointAt(0) ?? 0;
+    return codePoint < 32 || codePoint === 127;
+  });
+  if (search.length < 2 || search.length > 120 || hasControlCharacters) {
+    return operatorProblem(
+      context,
+      400,
+      msg(
+        context,
+        "Hledaný text musí mít 2–120 znaků.",
+        "The search text must be 2–120 characters long.",
+      ),
+    );
+  }
+  return search;
+}
+
+function serializeObservation(observation: StoredShadowObservation) {
+  return {
+    id: observation.id,
+    request_id: observation.requestId,
+    operation: observation.operation,
+    client_name: observation.clientName,
+    form_id: observation.formId,
+    form_name: observation.formName,
+    checkout_session_ref: observation.checkoutSessionRef,
+    input_value: observation.inputValue ?? observation.inputPreview,
+    proposed_value: observation.proposedValue ?? observation.proposedPreview,
+    value_visibility: observation.inputValue === null ? "masked_legacy" : "full",
+    input_preview: observation.inputPreview,
+    proposed_preview: observation.proposedPreview,
+    changed: observation.changed,
+    status: observation.resultClass,
+    action: observation.action,
+    issue_codes: observation.issueCodes,
+    evidence_sources: observation.evidenceSources,
+    server_latency_ms: observation.durationMs,
+    assist_shown_at: observation.assistShownAt?.toISOString() ?? null,
+    assist_outcome: observation.assistOutcome,
+    assist_outcome_at: observation.assistOutcomeAt?.toISOString() ?? null,
+    assist_changed_fields: observation.assistChangedFields ?? [],
+    observed_at: observation.createdAt.toISOString(),
+    expires_at: observation.expiresAt.toISOString(),
+  };
+}
+
 async function listOperatorObservations(
   context: Context,
   dependencies: OperatorIntegrationDependencies,
   now: () => Date,
   search?: string,
+  shape: "observations" | "cases" = "observations",
 ) {
   const operator = await authenticateOperator(context, dependencies);
   if (operator instanceof Response) return operator;
   const observationStore = dependencies.observationStore;
-  if (!observationStore) {
+  if (!observationStore || (shape === "cases" && !observationStore.listCases)) {
     return operatorProblem(
       context,
       503,
@@ -1313,23 +1371,28 @@ async function listOperatorObservations(
   }
   // The dashboard needs only the aggregate. The store has no summary-only query, so a
   // zero-row page skips loading and decrypting observations; the case count still runs.
-  const summaryOnly = context.req.query("summary_only") === "1";
+  const summaryOnly = shape === "observations" && context.req.query("summary_only") === "1";
+  const asOf = now();
+  const listOptions: ShadowObservationListOptions = {
+    offset: summaryOnly ? 0 : (page - 1) * pageSize,
+    limit: summaryOnly ? 0 : pageSize,
+    filter,
+    ...(operation ? { operation } : {}),
+    ...(resultClass ? { resultClass } : {}),
+    ...(assistOutcome ? { assistOutcome } : {}),
+    ...(clientName ? { clientName } : {}),
+    ...(formId ? { formId } : {}),
+    ...(checkoutSessionRef ? { checkoutSessionRef } : {}),
+    ...(checkoutOutcome ? { checkoutOutcome } : {}),
+    ...(search ? { search } : {}),
+    ...(from ? { from } : {}),
+    ...(to ? { to } : {}),
+  };
   try {
-    const result = await observationStore.list(operator.projectRef, now(), {
-      offset: summaryOnly ? 0 : (page - 1) * pageSize,
-      limit: summaryOnly ? 0 : pageSize,
-      filter,
-      ...(operation ? { operation } : {}),
-      ...(resultClass ? { resultClass } : {}),
-      ...(assistOutcome ? { assistOutcome } : {}),
-      ...(clientName ? { clientName } : {}),
-      ...(formId ? { formId } : {}),
-      ...(checkoutSessionRef ? { checkoutSessionRef } : {}),
-      ...(checkoutOutcome ? { checkoutOutcome } : {}),
-      ...(search ? { search } : {}),
-      ...(from ? { from } : {}),
-      ...(to ? { to } : {}),
-    });
+    const result =
+      shape === "cases" && observationStore.listCases
+        ? await observationStore.listCases(operator.projectRef, asOf, listOptions)
+        : await observationStore.list(operator.projectRef, asOf, listOptions);
     const summary = {
       total: result.summary.total,
       proposed_changes: result.summary.proposedChanges,
@@ -1348,42 +1411,35 @@ async function listOperatorObservations(
         summary,
       });
     }
+    const pagination = {
+      page,
+      page_size: pageSize,
+      total: result.total,
+      pages: Math.max(1, Math.ceil(result.total / pageSize)),
+    };
+    if ("cases" in result) {
+      return operatorJson(context, {
+        object: "shadow_observation_case_list",
+        request_id: context.get("requestId"),
+        // Pass as `to` to keep later pages fixed while new cases arrive.
+        as_of: asOf.toISOString(),
+        data: result.cases.map((customerCase) => ({
+          key: customerCase.key,
+          checkout_session_ref: customerCase.checkoutSessionRef,
+          latest_observed_at: customerCase.latestCreatedAt.toISOString(),
+          observation_count: customerCase.observationCount,
+          observations: customerCase.observations.map(serializeObservation),
+        })),
+        summary,
+        pagination,
+      });
+    }
     return operatorJson(context, {
       object: "shadow_observation_list",
       request_id: context.get("requestId"),
-      data: result.observations.map((observation) => ({
-        id: observation.id,
-        request_id: observation.requestId,
-        operation: observation.operation,
-        client_name: observation.clientName,
-        form_id: observation.formId,
-        form_name: observation.formName,
-        checkout_session_ref: observation.checkoutSessionRef,
-        input_value: observation.inputValue ?? observation.inputPreview,
-        proposed_value: observation.proposedValue ?? observation.proposedPreview,
-        value_visibility: observation.inputValue === null ? "masked_legacy" : "full",
-        input_preview: observation.inputPreview,
-        proposed_preview: observation.proposedPreview,
-        changed: observation.changed,
-        status: observation.resultClass,
-        action: observation.action,
-        issue_codes: observation.issueCodes,
-        evidence_sources: observation.evidenceSources,
-        server_latency_ms: observation.durationMs,
-        assist_shown_at: observation.assistShownAt?.toISOString() ?? null,
-        assist_outcome: observation.assistOutcome,
-        assist_outcome_at: observation.assistOutcomeAt?.toISOString() ?? null,
-        assist_changed_fields: observation.assistChangedFields ?? [],
-        observed_at: observation.createdAt.toISOString(),
-        expires_at: observation.expiresAt.toISOString(),
-      })),
+      data: result.observations.map(serializeObservation),
       summary,
-      pagination: {
-        page,
-        page_size: pageSize,
-        total: result.total,
-        pages: Math.max(1, Math.ceil(result.total / pageSize)),
-      },
+      pagination,
     });
   } catch {
     return operatorProblem(
@@ -1448,7 +1504,9 @@ async function authenticateOperator(
     }
     const readOnly =
       context.req.method === "GET" ||
-      (context.req.method === "POST" && context.req.path === "/v1/operator/observations/search");
+      (context.req.method === "POST" &&
+        (context.req.path === "/v1/operator/observations/search" ||
+          context.req.path === "/v1/operator/observation-cases/search"));
     try {
       const result = await dependencies.customerAuthorizer(
         context.req.raw,
@@ -1512,12 +1570,25 @@ async function authenticateOperator(
   return { store: dependencies.store, projectRef: dependencies.projectRef };
 }
 
+/** False only for two parsable URLs on different origins; the scanner reports unparsable ones. */
+function sameOriginOrUnparsable(candidate: string, expected: string): boolean {
+  try {
+    return new URL(candidate).origin === new URL(expected).origin;
+  } catch {
+    return true;
+  }
+}
+
 async function readOperatorJson(
   context: Context,
   optional = false,
 ): Promise<Record<string, unknown> | Response> {
   const contentType = context.req.header("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase();
-  if (optional && !context.req.header("Content-Length")) return {};
+  const declared = context.req.header("Content-Length");
+  // A chunked body has no Content-Length; only a request without any body is empty.
+  if (optional && (declared === undefined ? context.req.raw.body === null : declared === "0")) {
+    return {};
+  }
   if (contentType !== "application/json") {
     return operatorProblem(
       context,
@@ -1525,17 +1596,19 @@ async function readOperatorJson(
       msg(context, "Požadavek musí být application/json.", "The request must be application/json."),
     );
   }
-  const declaredLength = Number(context.req.header("Content-Length") ?? "0");
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_OPERATOR_BODY_BYTES) {
-    return operatorProblem(
+  const declaredLength = Number(declared ?? "0");
+  const tooLarge = () =>
+    operatorProblem(
       context,
       413,
       msg(context, "Požadavek překračuje limit 64 KiB.", "The request exceeds the 64 KiB limit."),
     );
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_OPERATOR_BODY_BYTES) {
+    return tooLarge();
   }
-  let text: string;
+  let bytes: Uint8Array | null;
   try {
-    text = await context.req.text();
+    bytes = await readBoundedBody(context.req.raw.body, MAX_OPERATOR_BODY_BYTES);
   } catch {
     return operatorProblem(
       context,
@@ -1543,13 +1616,8 @@ async function readOperatorJson(
       msg(context, "Tělo požadavku nelze přečíst.", "The request body cannot be read."),
     );
   }
-  if (new TextEncoder().encode(text).byteLength > MAX_OPERATOR_BODY_BYTES) {
-    return operatorProblem(
-      context,
-      413,
-      msg(context, "Požadavek překračuje limit 64 KiB.", "The request exceeds the 64 KiB limit."),
-    );
-  }
+  if (bytes === null) return tooLarge();
+  const text = new TextDecoder().decode(bytes);
   if (optional && !text.trim()) return {};
   try {
     const parsed = JSON.parse(text) as unknown;

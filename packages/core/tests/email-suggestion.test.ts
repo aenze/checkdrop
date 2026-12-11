@@ -63,6 +63,25 @@ describe("e-mail parsing for suggestions", () => {
     "jana@gmail",
   ])("rejects %s", (value) => expect(parseEmailForSuggestion(value)).toBeNull());
 
+  it.each([
+    "jana@gmail.com/foo",
+    "jana@gmail.com:25",
+    "jana@gmail.com?x",
+    "jana@gmail.com#y",
+    "jana@gm%61il.com",
+    "jana@gm\tail.com",
+    "jana@gmail.com\\x",
+    "jana@[127.0.0.1]",
+    "jana@0x7f.1",
+    "jana@10.0.0.1",
+  ])("rejects %s instead of reading only its host name", (value) =>
+    expect(parseEmailForSuggestion(value)).toBeNull(),
+  );
+
+  it("keeps international domain names", () => {
+    expect(parseEmailForSuggestion("jana@číslo.cz")?.domain).toBe("xn--slo-qma3n.cz");
+  });
+
   it("runs on its own, as the hosted script embeds it through toString", () => {
     const standalone = new Function(
       `return (${parseEmailForSuggestion.toString()})`,

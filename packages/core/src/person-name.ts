@@ -61,8 +61,10 @@ interface CasingResult {
   readonly ambiguous: boolean;
 }
 
+// The same rule as personNameRequirement: word edges by Unicode letters, because \b is ASCII-only
+// and "Matías" or "Jan Šas" would otherwise contain a.s.
 const companyNamePattern =
-  /(?:\bs\.?\s*r\.?\s*o\.?\b|\ba\.?\s*s\.?\b|\bspol\.?\s+s\s+r\.?\s*o\.?\b|\bv\.?\s*o\.?\s*s\.?\b|\bdružstvo\b)/iu;
+  /(?:^|[^\p{L}\p{N}])(?:s\.?\s*r\.?\s*o\.?|a\.?\s*s\.?|spol\.?\s+s\s+r\.?\s*o\.?|v\.?\s*o\.?\s*s\.?|družstvo)(?![\p{L}\p{N}])/iu;
 
 const prefixTitles = [
   "Ing. arch.",
@@ -263,8 +265,9 @@ function normalizeKnownTitles(input: string): string {
   for (const title of [...suffixTitles].sort((left, right) => right.length - left.length)) {
     const pattern = titlePattern(title);
     normalized = normalized.replace(
-      new RegExp(`([\\p{L}.])([\\s,]+)${pattern}(?=\\s|,|$)`, "giu"),
-      (_match, preceding: string, separator: string) => `${preceding}${separator}${title}`,
+      new RegExp(`([\\p{L}.])([\\s,]+)(${pattern})(?=\\s|,|$)`, "giu"),
+      (match, preceding: string, separator: string, written: string) =>
+        looksLikeNameWord(written) ? match : `${preceding}${separator}${title}`,
     );
   }
   return normalized.replace(/\p{White_Space}+/gu, " ").trim();
@@ -288,7 +291,7 @@ function normalizeNameCasing(input: string): CasingResult {
 
     const canonicalTitle =
       (index < tokens.length - 1 ? prefixTitleByKey.get(titleKey(body)) : undefined) ??
-      (index > 0 ? suffixTitleByKey.get(titleKey(body)) : undefined);
+      (index > 0 && !looksLikeNameWord(body) ? suffixTitleByKey.get(titleKey(body)) : undefined);
     if (canonicalTitle) {
       const normalizedTitle = `${canonicalTitle}${trailingComma}`;
       changed ||= normalizedTitle !== token;
@@ -304,7 +307,8 @@ function normalizeNameCasing(input: string): CasingResult {
     if (!/^\p{L}+(?:[-'’]\p{L}+)*$/u.test(body)) return token;
 
     const particle = body.toLocaleLowerCase("cs-CZ");
-    if (index > 0 && lowerCaseParticles.has(particle)) {
+    const surnameAtEnd = index === tokens.length - 1 && /^\p{Lu}/u.test(body);
+    if (index > 0 && lowerCaseParticles.has(particle) && !surnameAtEnd) {
       if (body === particle) return token;
       ambiguous = true;
       return token;
@@ -348,18 +352,32 @@ function substantiveNameParts(input: string): string[] {
   let withoutTitles = input;
   for (const title of allTitles) {
     withoutTitles = withoutTitles.replace(
-      new RegExp(`(^|[\\s,])${titlePattern(title)}(?=\\s|,|$)`, "giu"),
-      " ",
+      new RegExp(`(^|[\\s,])(${titlePattern(title)})(?=\\s|,|$)`, "giu"),
+      (match, _leading: string, written: string) => (looksLikeNameWord(written) ? match : " "),
     );
   }
 
-  return withoutTitles
+  const parts = withoutTitles
     .replace(/,/g, " ")
     .split(/\p{White_Space}+/u)
     .map((part) => part.trim())
-    .filter(Boolean)
-    .filter((part) => !lowerCaseParticles.has(part.toLocaleLowerCase("cs-CZ")))
+    .filter(Boolean);
+  return parts
+    .filter(
+      (part, index) =>
+        !lowerCaseParticles.has(part.toLocaleLowerCase("cs-CZ")) ||
+        // A capitalised particle at the end is a surname ("Maria De").
+        (index > 0 && index === parts.length - 1 && /^\p{Lu}/u.test(part)),
+    )
     .filter((part) => /^\p{L}\.$|^\p{L}+(?:[-'’]\p{L}+)*$/u.test(part));
+}
+
+/**
+ * A title written without dots like an ordinary word ("Mba", "Dis", "csc") is a surname; only the
+ * dotted or capitalised forms ("MBA", "DiS", "CSc.") are titles.
+ */
+function looksLikeNameWord(written: string): boolean {
+  return !written.includes(".") && /^\p{Lu}?\p{Ll}+$/u.test(written);
 }
 
 function hasInvalidSeparators(input: string): boolean {

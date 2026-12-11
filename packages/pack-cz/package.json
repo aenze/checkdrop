@@ -20,11 +20,11 @@
   },
   "dependencies": {
     "@checkdrop/core": "workspace:*",
-    "libphonenumber-js": "1.13.17"
+    "libphonenumber-js": "1.13.18"
   },
   "devDependencies": {
     "typescript": "6.0.3",
-    "vitest": "5.1.1"
+    "vitest": "5.1.2"
   },
   "license": "MIT"
 }

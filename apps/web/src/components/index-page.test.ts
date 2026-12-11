@@ -35,6 +35,18 @@ describe("public landing page", () => {
     expect(czech).toContain("Zdarma");
   });
 
+  it("keeps the client login out of the header and only in the footer", () => {
+    for (const source of [page, czech, developers, vyvojari]) {
+      expect(source).not.toContain('class="nav-login"');
+      expect(source).toContain('class="foot-login"');
+    }
+  });
+
+  it("leaves the English-only showreel off the Czech page", () => {
+    expect(czech).not.toContain("showreel");
+    expect(page).toContain("showreel");
+  });
+
   it("sends inquiries through the form that runs Checkdrop, not through a mail client", () => {
     for (const source of [page, czech]) {
       expect(source).toContain("<InquiryForm ");
@@ -124,6 +136,46 @@ describe("public landing page", () => {
     expect(notFound).toContain('href="/cs/"');
     expect(notFound).toContain('href="/developers/"');
     expect(caddy).toContain("rewrite * /404.html");
+  });
+
+  it("shows the current monitor screenshots, marked as sample data", () => {
+    expect(page).toContain("/frontpage/assets/monitor-en-20261211.webp");
+    expect(page).toContain("/frontpage/assets/monitor-mobile-en-20261211.webp");
+    expect(page).toContain("monitor with sample data");
+    expect(czech).toContain("/frontpage/assets/monitor-cs-20261211.webp");
+    expect(czech).toContain("/frontpage/assets/monitor-mobile-cs-20261211.webp");
+    expect(czech).toContain("s ukázkovými daty");
+  });
+
+  it("counts clicks on the inquiry and GitHub buttons by place", () => {
+    for (const source of [page, czech]) {
+      for (const place of ["nav", "hero", "pricing"]) {
+        expect(source).toContain(
+          `data-umami-event="inquiry_cta_click" data-umami-event-place="${place}"`,
+        );
+      }
+      expect(source).toContain('data-umami-event="github_click" data-umami-event-place="pricing"');
+    }
+    for (const source of [developers, vyvojari]) {
+      for (const place of ["developers_nav", "developers"]) {
+        expect(source).toContain(
+          `data-umami-event="inquiry_cta_click" data-umami-event-place="${place}"`,
+        );
+      }
+      expect(source).toContain(
+        'data-umami-event="github_click" data-umami-event-place="developers"',
+      );
+    }
+  });
+
+  it("serves a favicon.ico for browsers and crawlers that ask for it directly", () => {
+    // The hosted service's own proxy route is tested where its configuration lives; this test also
+    // runs in the public repository.
+    expect(
+      readFileSync(new URL("../../public/favicon.ico", import.meta.url)).length,
+    ).toBeGreaterThan(0);
+    // The site build keeps only allow-listed output; without this the file never reaches the image.
+    expect(read("../../astro.config.mjs")).toContain('"favicon.ico",');
   });
 
   it("links the service status page from every footer in the page's language", () => {

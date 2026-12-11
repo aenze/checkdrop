@@ -15,22 +15,20 @@ export * from "./email.js";
 export * from "./embed-texts.js";
 export * from "./phone.js";
 
-export const czPackManifest = {
-  schemaVersion: 1,
-  countryCode: "CZ",
-  status: "experimental",
-  capabilities: {
-    email: "experimental",
-    phone: "experimental",
-    companyId: "experimental",
-    addressNormalization: "experimental",
-    addressSearch: "experimental",
-    vat: "experimental",
-  },
-} as const;
-
 export const czPack = {
-  manifest: czPackManifest,
+  manifest: {
+    schemaVersion: 1,
+    countryCode: "CZ",
+    status: "experimental",
+    capabilities: {
+      email: "experimental",
+      phone: "experimental",
+      companyId: "experimental",
+      addressNormalization: "experimental",
+      addressSearch: "experimental",
+      vat: "experimental",
+    },
+  },
   name: "Czech Republic",
   emailRules: czEmailRules,
   embedTexts: czEmbedTexts,

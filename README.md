@@ -56,7 +56,7 @@ integration. [checkdrop.dev](https://checkdrop.dev/#contact)
 - **Start with monitoring.** New fields only observe; the monitor shows what Checkdrop would have
   caught. Turn on suggestions field by field when you trust them.
 
-  ![The monitor in the administration: what people typed, what Checkdrop suggested and how they reacted](apps/web/public/frontpage/assets/monitor-en-20261118.webp)
+  ![The monitor in the administration: what people typed, what Checkdrop suggested and how they reacted](apps/web/public/frontpage/assets/monitor-en-20261211.webp)
 
 - **Your data stays with you.** Each installation runs on your server with its own database and
   sends form data nowhere. Full values in the monitor

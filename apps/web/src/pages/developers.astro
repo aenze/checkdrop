@@ -57,7 +57,7 @@ const logo = `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="/frontpage/favicon.svg">
 <link rel="apple-touch-icon" href="/frontpage/apple-touch-icon.png">
-<link rel="stylesheet" href="/frontpage/novy.css?v=20261208-1">
+<link rel="stylesheet" href="/frontpage/novy.css?v=20261210-1">
 <style>
   .dev { padding: 80px 0 40px; max-width: 760px; }
   .dev h1 { font-size: clamp(36px, 4vw, 56px); line-height: 1.04; }
@@ -115,8 +115,7 @@ const logo = `<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx
       <a href="/#catches">Product</a>
       <a href="/#pricing">Pricing</a>
       <a href="/developers/" style="color:var(--text)">Developers</a>
-      <a class="nav-login" href="https://app.checkdrop.dev/integrations" aria-label="Client login"><span class="full">Client login</span><span class="short"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="7" r="3.2" stroke="currentColor" stroke-width="1.6"/><path d="M4 16.5c.8-2.8 3.1-4 6-4s5.2 1.2 6 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span></a>
-      <a class="btn btn-blue btn-sm" href="/#contact"><span class="full">Get Checkdrop</span><span class="short">Inquiry</span></a>
+      <a data-umami-event="inquiry_cta_click" data-umami-event-place="developers_nav" class="btn btn-blue btn-sm" href="/#contact"><span class="full">Get Checkdrop</span><span class="short">Inquiry</span></a>
       <div class="lang-switch" role="group" aria-label="Language / Jazyk"><a href="/developers/" class="on" aria-current="page" lang="en" hreflang="en">EN</a><a href="/cs/vyvojari/" lang="cs" hreflang="cs">CS</a></div>
     </nav>
   </div>
@@ -205,11 +204,11 @@ Content-Type: application/json
       <dt>Address data</dt><dd>Each installation downloads the RÚIAN registry straight from ČÚZK; we don't redistribute it. RÚIAN ©&nbsp;ČÚZK, CC&nbsp;BY&nbsp;4.0.</dd>
     </dl>
     <div class="dev-actions">
-      <a class="btn btn-blue" href={GITHUB_URL}><Fragment set:html={iconGithub} />View on GitHub</a>
+      <a data-umami-event="github_click" data-umami-event-place="developers" class="btn btn-blue" href={GITHUB_URL}><Fragment set:html={iconGithub} />View on GitHub</a>
       <a class="btn btn-ghost" href={INSTALL_URL}>Install guide</a>
       <a class="btn btn-ghost" href={SELF_HOSTING_URL}>Running an installation</a>
     </div>
-    <p class="aside">Rather not run it yourself? We deploy Checkdrop on your server or an EU host and connect your forms. One-off, from CZK&nbsp;9,900 excl. VAT; running it for you is a monthly fee by offer. <a href="/#contact">Ask for a deployment</a></p>
+    <p class="aside">Rather not run it yourself? We deploy Checkdrop on your server or an EU host and connect your forms. One-off, from CZK&nbsp;9,900 excl. VAT; running it for you is a monthly fee by offer. <a data-umami-event="inquiry_cta_click" data-umami-event-place="developers" href="/#contact">Ask for a deployment</a></p>
   </section>
 </main>
 

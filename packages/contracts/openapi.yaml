@@ -731,8 +731,150 @@ paths:
         "415": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/operator/observation-cases:
+    servers:
+      - url: https://app.checkdrop.dev/checkdrop
+        description: Cloudflare Access-protected operator proxy.
+    get:
+      operationId: listShadowObservationCases
+      tags: [Shadow]
+      x-checkdrop-availability: implemented-pilot
+      description: >-
+        Pages whole customer cases, newest case activity first (ties by case key). A case is
+        selected when any of its observations matches the filters and is returned with all its
+        observations within the website, form and time scope, so it never spans two pages. Pass
+        the returned `as_of` as `to` to keep later pages fixed while new cases arrive.
+      security: [{ OperatorKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CasePage"
+        - $ref: "#/components/parameters/CasePageSize"
+        - $ref: "#/components/parameters/CaseFilter"
+        - $ref: "#/components/parameters/CaseOperation"
+        - $ref: "#/components/parameters/CaseResult"
+        - $ref: "#/components/parameters/CaseAssistOutcome"
+        - $ref: "#/components/parameters/CaseClientName"
+        - $ref: "#/components/parameters/CaseFormId"
+        - $ref: "#/components/parameters/CaseSessionRef"
+        - $ref: "#/components/parameters/CaseCheckoutOutcome"
+        - $ref: "#/components/parameters/CaseFrom"
+        - $ref: "#/components/parameters/CaseTo"
+      responses:
+        "200":
+          description: One page of complete customer cases.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShadowObservationCaseList" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/operator/observation-cases/search:
+    servers:
+      - url: https://app.checkdrop.dev/checkdrop
+        description: Cloudflare Access-protected operator proxy.
+    post:
+      operationId: searchShadowObservationCases
+      tags: [Shadow]
+      x-checkdrop-availability: implemented-pilot
+      description: Same as listShadowObservationCases, limited to cases found through the key-derived blind index. The customer query stays in the request body and is not included in URL logs.
+      security: [{ OperatorKey: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CasePage"
+        - $ref: "#/components/parameters/CasePageSize"
+        - $ref: "#/components/parameters/CaseFilter"
+        - $ref: "#/components/parameters/CaseOperation"
+        - $ref: "#/components/parameters/CaseResult"
+        - $ref: "#/components/parameters/CaseAssistOutcome"
+        - $ref: "#/components/parameters/CaseClientName"
+        - $ref: "#/components/parameters/CaseFormId"
+        - $ref: "#/components/parameters/CaseSessionRef"
+        - $ref: "#/components/parameters/CaseCheckoutOutcome"
+        - $ref: "#/components/parameters/CaseFrom"
+        - $ref: "#/components/parameters/CaseTo"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [query]
+              properties:
+                query:
+                  type: string
+                  minLength: 2
+                  maxLength: 120
+                  description: Name, company, e-mail, phone, company ID, or visible case ID prefix.
+      responses:
+        "200":
+          description: One page of complete matching customer cases.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShadowObservationCaseList" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "415": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 components:
   parameters:
+    CasePage:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100000, default: 1 }
+    CasePageSize:
+      name: page_size
+      in: query
+      description: Customer cases per page. Out-of-range values fall back to the default.
+      schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+    CaseFilter:
+      name: filter
+      in: query
+      schema: { type: string, enum: [all, changed, review], default: all }
+    CaseOperation:
+      name: operation
+      in: query
+      schema:
+        {
+          type: string,
+          enum:
+            [name.validate, email.validate, phone.validate, address.validate, company_id.validate],
+        }
+    CaseResult:
+      name: result
+      in: query
+      schema: { $ref: "#/components/schemas/ValidationStatus" }
+    CaseAssistOutcome:
+      name: assist_outcome
+      in: query
+      schema: { type: string, enum: [shown_only, applied, kept, undone, none] }
+    CaseClientName:
+      name: client_name
+      in: query
+      description: Integration client identifier of one connected website.
+      schema: { type: string, pattern: "^(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$" }
+    CaseFormId:
+      name: form_id
+      in: query
+      schema: { type: string, minLength: 1, maxLength: 160 }
+    CaseSessionRef:
+      name: session_ref
+      in: query
+      schema: { type: string, pattern: "^[a-f0-9]{64}$" }
+    CaseCheckoutOutcome:
+      name: checkout_outcome
+      in: query
+      schema: { type: string, enum: [completed, active, abandoned, unmeasured] }
+    CaseFrom:
+      name: from
+      in: query
+      schema: { type: string, format: date-time }
+    CaseTo:
+      name: to
+      in: query
+      description: Upper time bound; the previous response's `as_of` keeps pages stable.
+      schema: { type: string, format: date-time }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -985,6 +1127,41 @@ components:
         pagination:
           allOf: [{ $ref: "#/components/schemas/Pagination" }]
           description: Page size and total count refer to customer cases, not individual field observations.
+    ShadowObservationCaseList:
+      type: object
+      additionalProperties: false
+      required: [object, request_id, as_of, data, summary, pagination]
+      properties:
+        object: { const: shadow_observation_case_list }
+        request_id: { type: string, format: uuid }
+        as_of: { type: string, format: date-time, description: Server time of this page. }
+        data:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/ShadowObservationCase" }
+        summary: { $ref: "#/components/schemas/ShadowObservationSummary" }
+        pagination:
+          allOf: [{ $ref: "#/components/schemas/Pagination" }]
+          description: Page size and total count refer to customer cases.
+    ShadowObservationCase:
+      type: object
+      additionalProperties: false
+      required: [key, checkout_session_ref, latest_observed_at, observation_count, observations]
+      properties:
+        key:
+          type: string
+          description: "`session:<checkout_session_ref>` or `observation:<id>`."
+        checkout_session_ref: { type: [string, "null"], pattern: "^[a-f0-9]{64}$" }
+        latest_observed_at: { type: string, format: date-time }
+        observation_count:
+          type: integer
+          minimum: 1
+          description: All observations of the case in scope; more than returned when the case exceeds 200.
+        observations:
+          type: array
+          maxItems: 200
+          description: Newest first.
+          items: { $ref: "#/components/schemas/ShadowObservation" }
     ShadowObservation:
       type: object
       additionalProperties: false

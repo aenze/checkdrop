@@ -42,6 +42,11 @@
 		X-Robots-Tag "noindex, nofollow, noarchive"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		# Browsers ignore HSTS on plain http, so a local trial on http://localhost is unaffected.
+		Strict-Transport-Security "max-age=31536000"
+		# Only rules that cannot break a script: no framing, no <base> or plugin content elsewhere.
+		Content-Security-Policy "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+		Cross-Origin-Opener-Policy "same-origin"
 	}
 
 	# Astro bundles carry a content hash in the file name, so a changed file always gets a new URL.
@@ -127,12 +132,16 @@
 	@admin_pages path /dashboard /dashboard/* /monitor /monitor/* /integrations /integrations/* /playground /playground/*
 	handle @admin_pages {
 		import admin-auth-{$CHECKDROP_ADMIN_AUTH:password}
+		# Pages keep their address across releases; the browser must ask again, or an old page
+		# would load bundles that the new release no longer has.
+		header ?Cache-Control "no-cache"
 		root * /srv
 		try_files {path} {path}/index.html =404
 		file_server
 	}
 
 	handle {
+		header ?Cache-Control "no-cache"
 		root * /srv
 		try_files {path} {path}/index.html =404
 		file_server

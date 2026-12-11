@@ -11,3 +11,12 @@ onlyBuiltDependencies:
 auditConfig:
   ignoreGhsas:
     - GHSA-fc5q-39xc-vjpf
+
+# GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f: cross-spawn <7.1.1 lets arguments
+# run as commands on Windows. It reaches only the OpenAPI client generator (@hey-api/openapi-ts),
+# which runs on developer machines. Remove once @hey-api/shared requires cross-spawn >=7.1.1.
+# GHSA-52cp-r559-cp3m, GHSA-5p4m-2wfm-xmqj, GHSA-2883-xcg3-v3hh: js-yaml <4.3.2 can be made to use
+# quadratic CPU. Same generator only; a fresh resolution picked 4.2.0 although 4.3.2 satisfies it.
+overrides:
+  cross-spawn: ^7.1.2
+  js-yaml: ^4.3.2

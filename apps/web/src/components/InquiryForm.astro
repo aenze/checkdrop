@@ -2,6 +2,8 @@
 // The inquiry form of checkdrop.dev. It runs Checkdrop itself on the hosted instance (e-mail typos,
 // phone format, company data from ARES after the IČO), so visitors try the product while writing.
 // The site key comes from the build of the hosted website and is never part of the public source.
+import { inquiryCopy, inquiryMessages } from "./inquiry-copy";
+
 interface Props {
   lang: "cs" | "en";
 }
@@ -9,77 +11,15 @@ const { lang }: Props = Astro.props;
 const siteKey = import.meta.env.PUBLIC_CHECKDROP_INQUIRY_SITE ?? "";
 // biome-ignore lint/correctness/noUnusedVariables: Rendered by the Astro template.
 const checkdropSite = /^cdp_site_[A-Za-z0-9-]{8,80}$/.test(siteKey) ? siteKey : "";
-const copy = {
-  cs: {
-    name: "Jméno a příjmení",
-    email: "E-mail",
-    phone: "Telefon",
-    ico: "IČO",
-    company: "Firma",
-    street: "Ulice a číslo",
-    city: "Město",
-    zip: "PSČ",
-    shop: "Adresa formuláře",
-    shopHint: "www.vas-web.cz/poptavka nebo /kosik",
-    message: "Co chcete ve formuláři kontrolovat",
-    submit: "Odeslat poptávku",
-    sending: "Odesílám…",
-    ok: "Děkujeme, poptávka dorazila. Ozveme se do dvou pracovních dnů.",
-    email_error: "Zkontrolujte prosím e-mail, abychom vám mohli odpovědět.",
-    empty: "Doplňte adresu formuláře nebo pár slov o tom, co chcete kontrolovat.",
-    error: "Poptávku se nepodařilo odeslat. Napište nám prosím na support@checkdrop.dev.",
-    fallback:
-      "Formulář se v tomto prohlížeči nepodařilo spustit. Poptávku nám prosím pošlete e-mailem na",
-    limit: "Poslali jste několik poptávek za sebou. Zkuste to prosím za minutu.",
-    note: "Formulář běží s Checkdropem: zkuste překlep v e-mailu, telefon bez předvolby nebo IČO firmy.",
-    privacy: "Jak s údaji nakládáme",
-    privacyHref: "/soukromi/",
-    newsletter:
-      "Chci občas dostat e-mail s novinkami o Checkdropu. Souhlas můžu kdykoli odvolat odkazem v e-mailu nebo na support@checkdrop.dev.",
-  },
-  en: {
-    name: "Full name",
-    email: "E-mail",
-    phone: "Phone",
-    ico: "Company ID (IČO)",
-    company: "Company",
-    street: "Street and number",
-    city: "City",
-    zip: "Postal code",
-    shop: "Form address",
-    shopHint: "www.your-site.com/contact or /checkout",
-    message: "What should Checkdrop check in your form",
-    submit: "Send inquiry",
-    sending: "Sending…",
-    ok: "Thank you, we received your inquiry and will reply within two working days.",
-    email_error: "Please check the e-mail address so we can reply.",
-    empty: "Add your form address or a few words about what you want to check.",
-    error: "The inquiry could not be sent. Please write to support@checkdrop.dev.",
-    fallback: "This form could not start in this browser. Please e-mail your inquiry to",
-    limit: "You sent several inquiries in a row. Please try again in a minute.",
-    note: "This form runs Checkdrop: try a typo in the e-mail, a phone without the prefix or a Czech company ID.",
-    privacy: "How we handle the data",
-    privacyHref: "/soukromi/",
-    newsletter:
-      "Send me occasional e-mails with Checkdrop news. I can withdraw at any time through the link in each e-mail or at support@checkdrop.dev.",
-  },
-}[lang];
+// biome-ignore lint/correctness/noUnusedVariables: Rendered by the Astro template.
+const copy = inquiryCopy[lang];
 // Turnstile widget "AENZE website contact" (domains include checkdrop.dev and www.checkdrop.dev).
 // The forms gateway verifies the token with the matching secret; without a token the inquiry is still
 // stored, only marked as unverified.
 // biome-ignore lint/correctness/noUnusedVariables: Rendered by the Astro template.
 const turnstileSiteKey = "0x4AAAAAAElEWjABBXMYiIHo";
 // biome-ignore lint/correctness/noUnusedVariables: Rendered by the Astro template.
-const messages = JSON.stringify({
-  sending: copy.sending,
-  ok: copy.ok,
-  email: copy.email_error,
-  empty: copy.empty,
-  invalid: copy.error,
-  error: copy.error,
-  limit: copy.limit,
-  submit: copy.submit,
-});
+const messages = JSON.stringify(inquiryMessages(lang));
 ---
 <!-- The script below sends the inquiry to the forms gateway. Until it has fully started the button
      stays disabled and the e-mail hint stays visible, so without JavaScript, or in a browser where
@@ -167,9 +107,51 @@ const messages = JSON.stringify({
   const status = form.querySelector(".inquiry-foot .inquiry-status");
   const button = form.querySelector("button[type=submit]");
   form.elements.started.value = String(Date.now());
+  // Every failure message ends with the support address; it is shown as a mailto link.
+  const SUPPORT = "support@checkdrop.dev";
   const show = (key, done) => {
-    status.textContent = text[key] || text.error;
+    const message = text[key] || text.error;
+    const at = message.indexOf(SUPPORT);
+    status.textContent = at < 0 ? message : message.slice(0, at);
+    if (at >= 0) {
+      const link = document.createElement("a");
+      link.href = `mailto:${SUPPORT}`;
+      link.textContent = SUPPORT;
+      status.append(link, message.slice(at + SUPPORT.length));
+    }
     status.dataset.state = done ? "ok" : "error";
+  };
+  // Sends the inquiry and reads the gateway's answer: "ok", "limit" (429), "invalid" (other 4xx),
+  // "error" (network, 5xx, unexpected answer) or "timeout". It never waits longer than 15 s, so a
+  // gateway that does not answer cannot leave the form at "Sending…".
+  const TIMEOUT_MS = 15000;
+  const send = async (body) => {
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => {
+        controller?.abort();
+        resolve("timeout");
+      }, TIMEOUT_MS);
+    });
+    const request = (async () => {
+      const response = await fetch(GATEWAY, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        signal: controller?.signal,
+      });
+      if (response.status === 429) return "limit";
+      if (response.status >= 500) return "error";
+      const answer = await response.json().catch(() => ({}));
+      if (response.ok && answer?.potvrzenka) return "ok";
+      return response.status >= 400 ? "invalid" : "error";
+    })().catch(() => "error");
+    try {
+      return await Promise.race([request, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   };
   // Turnstile token: wait a moment if the check is still running. Without a token the gateway still
   // stores the inquiry (as unverified), so a failed check never loses it.
@@ -202,27 +184,22 @@ const messages = JSON.stringify({
     status.textContent = "";
     try {
       // Formulářová brána forms.aenze.com: poptávka se vždy uloží, i bez ověření Turnstile. Při výpadku
-      // brány (5xx, síť) zůstanou vyplněná pole ve formuláři a hláška odkáže na support@checkdrop.dev.
+      // brány (5xx, síť, 15 s bez odpovědi) zůstanou vyplněná pole ve formuláři a hláška odkáže na
+      // support@checkdrop.dev. Opakovaný pokus má stejné ID, takže brána poptávku nezdvojí.
+      // Rozepsané údaje se nikam neukládají (localStorage ani sessionStorage), zůstávají jen v polích.
       const token = await waitForToken();
       const { website, started, ...pole } = data;
-      const gateway = await fetch(GATEWAY, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: submissionId, turnstile: token, stranka: location.href, pole: { ...pole, fg_hp: website || "" } }),
-      }).catch(() => null);
-      if (gateway && gateway.status < 500) {
-        const answer = await gateway.json().catch(() => ({}));
-        if (gateway.ok && answer.potvrzenka) {
-          form.reset();
-          form.elements.started.value = String(Date.now());
-          submissionId = newId();
-          show("ok", true);
-        } else {
-          show("invalid");
-        }
-        return;
+      const result = await send(
+        JSON.stringify({ id: submissionId, turnstile: token, stranka: location.href, pole: { ...pole, fg_hp: website || "" } }),
+      );
+      if (result === "ok") {
+        form.reset();
+        form.elements.started.value = String(Date.now());
+        submissionId = newId();
+        show("ok", true);
+      } else {
+        show(result);
       }
-      show("error");
     } catch {
       show("error");
     } finally {

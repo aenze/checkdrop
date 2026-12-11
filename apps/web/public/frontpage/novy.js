@@ -99,9 +99,16 @@
     });
     reel.addEventListener("ended", () => frame.classList.remove("is-playing"));
   }
-  // Example cards: hover/focus flips them via CSS; a tap toggles them on touch screens.
+  // Example cards are toggle buttons: hover flips them via CSS, a click, tap, Enter or Space keeps
+  // them flipped and aria-pressed tells screen readers which value is shown.
   for (const card of document.querySelectorAll(".fix")) {
-    card.addEventListener("click", () => card.classList.toggle("is-on"));
+    const toggle = () => card.setAttribute("aria-pressed", String(card.classList.toggle("is-on")));
+    card.addEventListener("click", toggle);
+    card.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      toggle();
+    });
   }
   const fold = (s) =>
     (s || "")
@@ -326,16 +333,23 @@
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let stopped = reduced || !card;
   let visible = false;
+  // The demo runs one step at a time, so at most one wait is pending. Its timer starts only while
+  // the card is on screen and the tab is visible; otherwise it waits for that without any timer.
+  let pending = null;
+  const active = () => visible && !document.hidden;
+  const arm = () => {
+    const step = pending;
+    if (!step || step.timer || !active()) return;
+    step.timer = setTimeout(() => {
+      if (pending === step) pending = null;
+      step.resolve();
+    }, step.ms);
+  };
   const wait = (ms) =>
     new Promise((resolve, reject) => {
-      let left = ms;
-      const tick = () => {
-        if (stopped) return reject(new Error("stopped"));
-        if (visible && !document.hidden) left -= 100;
-        if (left <= 0) return resolve();
-        setTimeout(tick, 100);
-      };
-      setTimeout(tick, 0);
+      if (stopped) return reject(new Error("stopped"));
+      pending = { ms, resolve, reject, timer: 0 };
+      arm();
     });
   async function type(input, text, check) {
     input.classList.add("is-typing");
@@ -385,6 +399,11 @@
     if (stopped) return;
     stopped = true;
     playing = false;
+    if (pending) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error("stopped"));
+      pending = null;
+    }
     for (const el of card.querySelectorAll(".is-typing, .is-press")) {
       el.classList.remove("is-typing", "is-press");
     }
@@ -408,10 +427,12 @@
     if ("IntersectionObserver" in window) {
       new IntersectionObserver((entries) => {
         visible = entries.some((e) => e.isIntersecting);
+        arm();
       }).observe(card);
     } else {
       visible = true;
     }
+    document.addEventListener("visibilitychange", arm);
     play().catch(() => {});
   }
 })();

@@ -440,18 +440,21 @@ describe("self-service integration operator API", () => {
     expect(authorizer).toHaveBeenCalledWith(expect.any(Request), "configure");
   });
 
-  it("treats monitor POST search as read permission", async () => {
-    const authorizer = vi.fn(async () => ({ status: "forbidden" as const }));
-    const response = await createApp({
-      integrationStore: memoryIntegrationStore(),
-      customerAuthorizer: authorizer,
-    }).request("/v1/operator/observations/search", {
-      method: "POST",
-      headers: { Authorization: "Bearer viewer-token" },
-    });
-    expect(response.status).toBe(403);
-    expect(authorizer).toHaveBeenCalledWith(expect.any(Request), "read");
-  });
+  it.each(["/v1/operator/observations/search", "/v1/operator/observation-cases/search"])(
+    "treats monitor POST %s as read permission",
+    async (path) => {
+      const authorizer = vi.fn(async () => ({ status: "forbidden" as const }));
+      const response = await createApp({
+        integrationStore: memoryIntegrationStore(),
+        customerAuthorizer: authorizer,
+      }).request(path, {
+        method: "POST",
+        headers: { Authorization: "Bearer viewer-token" },
+      });
+      expect(response.status).toBe(403);
+      expect(authorizer).toHaveBeenCalledWith(expect.any(Request), "read");
+    },
+  );
 
   it("does not fall back to the operator token for a rejected customer", async () => {
     const response = await createApp({
@@ -1899,5 +1902,290 @@ describe("self-service integration operator API", () => {
       body: JSON.stringify({ query: "A" }),
     });
     expect(tooShort.status).toBe(400);
+  });
+
+  describe("observation cases", () => {
+    const emptySummary = {
+      total: 31,
+      proposedChanges: 0,
+      reviewRequired: 1,
+      averageDurationMs: 10,
+      p95DurationMs: 12,
+      assistShown: 0,
+      assistApplied: 0,
+      assistKept: 0,
+      assistUndone: 0,
+    };
+    const stored = (id: string, minute: number) => ({
+      id,
+      requestId: "00000000-0000-4000-8000-000000000001",
+      operation: "email.validate" as const,
+      clientName: "test-shop",
+      formId: null,
+      formName: null,
+      checkoutSessionRef: "a".repeat(64),
+      inputValue: `TEST-${id}@example.com`,
+      proposedValue: null,
+      inputPreview: "T***@example.com",
+      proposedPreview: null,
+      changed: false,
+      resultClass: "valid" as const,
+      action: "accept" as const,
+      issueCodes: [],
+      evidenceSources: ["syntax"],
+      durationMs: 10,
+      assistShownAt: null,
+      assistOutcome: null,
+      assistOutcomeAt: null,
+      createdAt: new Date(Date.UTC(2026, 11, 1, 8, minute)),
+      expiresAt: new Date(Date.UTC(2027, 1, 1)),
+    });
+    const caseStore = (received: unknown[]): ShadowObservationStore => ({
+      fullValuesEnabled: true,
+      searchEnabled: true,
+      async save() {
+        return true;
+      },
+      async recordAssistInteraction() {
+        return true;
+      },
+      async list() {
+        throw new Error("The case endpoint must not use the flat list.");
+      },
+      async listCases(_projectRef, _now, options) {
+        received.push(options);
+        // One case with 30 observations, more than one page of 25 rows.
+        const observations = Array.from({ length: 30 }, (_, index) =>
+          stored(`obs-${index}`, 59 - index),
+        );
+        return {
+          cases: [
+            {
+              key: `session:${"a".repeat(64)}`,
+              checkoutSessionRef: "a".repeat(64),
+              latestCreatedAt: observations[0]?.createdAt ?? new Date(),
+              observationCount: 30,
+              observations,
+            },
+          ],
+          total: 51,
+          summary: emptySummary,
+        };
+      },
+      async deleteExpired() {
+        return 0;
+      },
+      async close() {},
+    });
+    const headers = { "X-Checkdrop-Operator-Key": "operator-secret-value" };
+
+    it("returns whole cases with their observations and a snapshot time", async () => {
+      const received: unknown[] = [];
+      const app = createApp({
+        integrationStore: memoryIntegrationStore(),
+        shadowObservationStore: caseStore(received),
+        operatorToken: "operator-secret-value",
+        operatorProjectRef: "project-a",
+        now: () => new Date("2026-12-02T08:00:00.000Z"),
+      });
+      const query = new URLSearchParams({
+        page: "3",
+        page_size: "25",
+        filter: "review",
+        client_name: "test-shop",
+        to: "2026-12-01T09:00:00.000Z",
+        summary_only: "1",
+      });
+      const response = await app.request(`/v1/operator/observation-cases?${query}`, { headers });
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(received).toEqual([
+        {
+          offset: 50,
+          limit: 25,
+          filter: "review",
+          clientName: "test-shop",
+          to: new Date("2026-12-01T09:00:00.000Z"),
+        },
+      ]);
+      const body = await response.json();
+      expect(body).toMatchObject({
+        object: "shadow_observation_case_list",
+        as_of: "2026-12-02T08:00:00.000Z",
+        summary: { total: 31, review_required: 1 },
+        pagination: { page: 3, page_size: 25, total: 51, pages: 3 },
+      });
+      expect(body.data).toHaveLength(1);
+      expect(body.data[0]).toMatchObject({
+        key: `session:${"a".repeat(64)}`,
+        checkout_session_ref: "a".repeat(64),
+        latest_observed_at: "2026-12-01T08:59:00.000Z",
+        observation_count: 30,
+      });
+      expect(body.data[0].observations).toHaveLength(30);
+      expect(body.data[0].observations[0]).toMatchObject({
+        id: "obs-0",
+        input_value: "TEST-obs-0@example.com",
+        value_visibility: "full",
+        observed_at: "2026-12-01T08:59:00.000Z",
+      });
+    });
+
+    it("validates the query like the observation list and bounds the page size", async () => {
+      const received: unknown[] = [];
+      const app = createApp({
+        integrationStore: memoryIntegrationStore(),
+        shadowObservationStore: caseStore(received),
+        operatorToken: "operator-secret-value",
+        operatorProjectRef: "project-a",
+      });
+      for (const query of [
+        "filter=everything",
+        "client_name=%20shop",
+        "session_ref=abc",
+        "checkout_outcome=paid",
+        "from=2026-12-02T00:00:00Z&to=2026-12-01T00:00:00Z",
+      ]) {
+        const response = await app.request(`/v1/operator/observation-cases?${query}`, {
+          headers,
+        });
+        expect(response.status).toBe(400);
+      }
+      const oversized = await app.request("/v1/operator/observation-cases?page_size=5000", {
+        headers,
+      });
+      expect(oversized.status).toBe(200);
+      // Out of range falls back to the default page, as on the observation list.
+      expect(received).toEqual([{ offset: 0, limit: 25, filter: "all" }]);
+
+      const anonymous = await app.request("/v1/operator/observation-cases");
+      expect(anonymous.status).toBe(401);
+      const wrongKey = await app.request("/v1/operator/observation-cases", {
+        headers: { "X-Checkdrop-Operator-Key": "wrong" },
+      });
+      expect(wrongKey.status).toBe(401);
+    });
+
+    it("searches cases with the query in the body only", async () => {
+      const received: Array<{ search?: string }> = [];
+      const app = createApp({
+        integrationStore: memoryIntegrationStore(),
+        shadowObservationStore: caseStore(received),
+        operatorToken: "operator-secret-value",
+        operatorProjectRef: "project-a",
+      });
+      const response = await app.request("/v1/operator/observation-cases/search?page=1", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ query: "TEST Andrea" }),
+      });
+      expect(response.status).toBe(200);
+      expect(received[0]?.search).toBe("TEST Andrea");
+      expect((await response.json()).object).toBe("shadow_observation_case_list");
+      const tooShort = await app.request("/v1/operator/observation-cases/search", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ query: "A" }),
+      });
+      expect(tooShort.status).toBe(400);
+      const extraKey = await app.request("/v1/operator/observation-cases/search", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ query: "TEST Andrea", page: 2 }),
+      });
+      expect(extraKey.status).toBe(400);
+    });
+
+    it("answers 503 when the store cannot page cases", async () => {
+      const { listCases: _omitted, ...flatOnly } = caseStore([]);
+      const app = createApp({
+        integrationStore: memoryIntegrationStore(),
+        shadowObservationStore: flatOnly,
+        operatorToken: "operator-secret-value",
+        operatorProjectRef: "project-a",
+      });
+      const response = await app.request("/v1/operator/observation-cases", { headers });
+      expect(response.status).toBe(503);
+    });
+  });
+});
+
+describe("operator request bodies", () => {
+  async function setup() {
+    const store = memoryIntegrationStore();
+    const integration = await store.createIntegration({
+      id: "body-shop",
+      projectRef: "project-a",
+      name: "Checkout",
+      clientName: "test/1",
+      environment: "test",
+      formUrl: "https://shop.example/checkout",
+      createdAt: new Date(0),
+    });
+    const scanned: string[] = [];
+    const app = createApp({
+      integrationStore: store,
+      operatorToken: "development-operator-token",
+      operatorProjectRef: "project-a",
+      scanForm: async (url) => {
+        scanned.push(url);
+        throw new FormScanError("scan_timeout", "Sken selhal.", "Scan failed.");
+      },
+    });
+    const scan = (body: ReadableStream<Uint8Array>) =>
+      app.request(
+        new Request(
+          `http://localhost/v1/operator/integrations/body-shop/forms/${integration.forms[0]?.id}/scan`,
+          {
+            method: "POST",
+            body,
+            duplex: "half",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Checkdrop-Operator-Key": "development-operator-token",
+            },
+          } as RequestInit,
+        ),
+      );
+    return { scan, scanned };
+  }
+
+  function chunked(...parts: string[]): ReadableStream<Uint8Array> {
+    const encoder = new TextEncoder();
+    return new ReadableStream({
+      start(controller) {
+        for (const part of parts) controller.enqueue(encoder.encode(part));
+        controller.close();
+      },
+    });
+  }
+
+  it("refuses a chunked body over 64 KiB without buffering it all", async () => {
+    const { scan, scanned } = await setup();
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(16 * 1024).fill(32));
+      },
+    });
+    const response = await scan(endless);
+    expect(response.status).toBe(413);
+    expect(pulled).toBeLessThan(10);
+    expect(scanned).toEqual([]);
+  });
+
+  it("reads an optional chunked body instead of ignoring it", async () => {
+    const { scan, scanned } = await setup();
+    await scan(chunked('{"url":', '"https://shop.example/kosik"}'));
+    expect(scanned).toEqual(["https://shop.example/kosik"]);
+  });
+
+  it("refuses a page on another domain before fetching it", async () => {
+    const { scan, scanned } = await setup();
+    const response = await scan(chunked('{"url":"https://elsewhere.example/form"}'));
+    expect(response.status).toBe(409);
+    expect(scanned).toEqual([]);
   });
 });

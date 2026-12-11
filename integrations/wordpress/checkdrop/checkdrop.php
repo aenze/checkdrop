@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Checkdrop
  * Description: Connect WordPress forms to Checkdrop using a public site key. Field mapping and assistance are managed in Checkdrop.
- * Version: 0.2.0
+ * Version: 0.2.1
  * Requires at least: 6.3
  * Requires PHP: 8.1
  * Text Domain: checkdrop
@@ -15,7 +15,7 @@ namespace Checkdrop\WordPress;
 if (!defined('ABSPATH')) { exit; }
 
 const OPTION = 'checkdrop_connection';
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 const HOSTED_SERVER = 'https://api.checkdrop.dev';
 
 /** Origin of a self-hosted Checkdrop installation, or '' for the hosted service. HTTPS only. */
@@ -48,9 +48,10 @@ function sanitize_settings($input): array {
     $key = isset($input['site_key']) && is_string($input['site_key']) ? trim($input['site_key']) : '';
     if ($key !== '' && !valid_key($key)) {
         add_settings_error(OPTION, 'invalid_key', __('Vložte veřejný klíč začínající cdp_site_. Soukromý API klíč sem nepatří.', 'checkdrop'));
-        // Never retain a submitted secret, or enable an old key after an invalid submission.
+        // Never retain a submitted secret, or enable an old key after an invalid submission. Keep the
+        // saved server: dropping it would send the site's forms to the hosted service once re-enabled.
         $previous = settings();
-        return array('site_key' => $previous['site_key'] ?? '', 'enabled' => false);
+        return array('site_key' => $previous['site_key'] ?? '', 'server' => $previous['server'] ?? '', 'enabled' => false);
     }
     $raw_server = isset($input['server']) && is_string($input['server']) ? $input['server'] : '';
     $server = valid_server($raw_server);

@@ -2,6 +2,7 @@ import { createReadStream, readdirSync, readFileSync } from "node:fs";
 import { Client, Pool } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createPostgresPilotStore, type PilotStore, type UsageEventInput } from "../src/pilot.js";
+import { pruneUsageAndCheckoutEvents } from "../src/retention.js";
 import { importRuianAddresses, pruneArchivedRuianDatasets } from "../src/ruian.js";
 import {
   createPostgresShadowObservationStore,
@@ -221,5 +222,73 @@ describe.skipIf(!connection)("checkout write path on isolated PostgreSQL", () =>
       datasets: 0,
       addresses: 0,
     });
+  });
+
+  it("sums usage older than 90 days into Prague days and deletes old records in batches", async () => {
+    const now = new Date("2026-06-01T08:00:00.000Z");
+    const old = (iso: string, resultClass = "matched") =>
+      usage({ projectRef: "project-retention", createdAt: new Date(iso), resultClass });
+    // 23:30 UTC on 10 January is 00:30 on 11 January in Prague.
+    for (const event of [
+      old("2026-01-10T12:00:00.000Z"),
+      old("2026-01-10T23:30:00.000Z"),
+      old("2026-01-11T09:00:00.000Z"),
+      old("2026-01-11T10:00:00.000Z", "invalid"),
+      old("2026-05-30T10:00:00.000Z"),
+    ])
+      expect(await pilot.recordUsage(event)).toBe(true);
+    await pool.query(
+      `INSERT INTO app.usage_daily VALUES
+         ('2023-05-31', 'project-retention', $1, 'address.autocomplete', 'api', 'matched', 7, 7),
+         ('2023-06-01', 'project-retention', $1, 'address.autocomplete', 'api', 'matched', 5, 5)`,
+      [apiKeyId],
+    );
+    const checkout = (eventId: string, at: string) =>
+      pool.query(
+        `INSERT INTO app.checkout_events
+           (project_ref, integration_id, form_id, session_ref, event_id, event, source, reason,
+            field, context, created_at)
+         VALUES ('project-retention', 'integration-retention', 'form', 'session', $1, 'started',
+            'customer', 'none', 'none', 'none', $2)`,
+        [eventId, at],
+      );
+    await checkout("00000000-0000-4000-8000-000000000001", "2026-02-01T10:00:00.000Z");
+    await checkout("00000000-0000-4000-8000-000000000002", "2026-02-02T10:00:00.000Z");
+    await checkout("00000000-0000-4000-8000-000000000003", "2026-02-03T10:00:00.000Z");
+    await checkout("00000000-0000-4000-8000-000000000004", "2026-05-30T10:00:00.000Z");
+
+    expect(await pruneUsageAndCheckoutEvents(pool, now, { batchSize: 2 })).toEqual({
+      usageEventsSummarized: 4,
+      usageDailyDeleted: 1,
+      checkoutEventsDeleted: 3,
+    });
+    // A later run adds to the same day instead of replacing it.
+    expect(await pilot.recordUsage(old("2026-01-11T11:00:00.000Z"))).toBe(true);
+    expect(await pruneUsageAndCheckoutEvents(pool, now, { batchSize: 2 })).toEqual({
+      usageEventsSummarized: 1,
+      usageDailyDeleted: 0,
+      checkoutEventsDeleted: 0,
+    });
+
+    const daily = await pool.query<{ day: string; result_class: string; requests: string }>(
+      `SELECT to_char(day, 'YYYY-MM-DD') AS day, result_class, requests::text
+       FROM app.usage_daily WHERE project_ref = 'project-retention' ORDER BY day, result_class`,
+    );
+    expect(daily.rows).toEqual([
+      { day: "2023-06-01", result_class: "matched", requests: "5" },
+      { day: "2026-01-10", result_class: "matched", requests: "1" },
+      { day: "2026-01-11", result_class: "invalid", requests: "1" },
+      { day: "2026-01-11", result_class: "matched", requests: "3" },
+    ]);
+    const remaining = await pool.query<{ created_at: Date }>(
+      "SELECT created_at FROM app.usage_events WHERE project_ref = 'project-retention'",
+    );
+    expect(remaining.rows.map((row) => row.created_at.toISOString())).toEqual([
+      "2026-05-30T10:00:00.000Z",
+    ]);
+    const events = await pool.query(
+      "SELECT event_id FROM app.checkout_events WHERE project_ref = 'project-retention'",
+    );
+    expect(events.rows).toEqual([{ event_id: "00000000-0000-4000-8000-000000000004" }]);
   });
 });

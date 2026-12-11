@@ -76,7 +76,13 @@ compose() {
   docker compose --project-directory "$DIR" --env-file "$ENV_FILE" "${files[@]}" "$@"
 }
 pull_images() { [ "${CHECKDROP_SKIP_PULL:-0}" = 1 ] || compose pull --quiet >&2; }
-server_image() { printf '%s-server:%s' "$(env_get CHECKDROP_IMAGE_PREFIX)" "$(env_get CHECKDROP_VERSION)"; }
+# A released compose.yaml pins the server image by digest; that pulled image is used, never the tag.
+server_image() {
+  local digest
+  digest="$(sed -n 's/^ *image: .*-server:.*@\(sha256:[a-f0-9]\{64\}\) *$/\1/p' "$DIR/compose.yaml" 2>/dev/null | head -n 1)"
+  if [ -n "$digest" ]; then printf '%s-server@%s' "$(env_get CHECKDROP_IMAGE_PREFIX)" "$digest"
+  else printf '%s-server:%s' "$(env_get CHECKDROP_IMAGE_PREFIX)" "$(env_get CHECKDROP_VERSION)"; fi
+}
 # JSON parsing and version comparison without jq or python: the server image already has Node.
 node_eval() { docker run --rm -i --network none --entrypoint node "$(server_image)" -e "$1"; }
 
@@ -307,7 +313,13 @@ cmd_backup() {
   local stamp file
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"; file="$BACKUP_DIR/checkdrop-$(env_get CHECKDROP_VERSION)-$stamp.dump"
   # Addresses are public data that the jobs service downloads again; they are left out to keep backups small.
-  compose exec -T postgres pg_dump -U checkdrop -d checkdrop -Fc --exclude-table-data='reference_cz.*' > "$file.part"
+  # A failed or empty dump must never replace a good backup in the rotation below.
+  if ! compose exec -T postgres pg_dump -U checkdrop -d checkdrop -Fc --exclude-table-data='reference_cz.*' > "$file.part" \
+    || [ ! -s "$file.part" ] \
+    || ! compose exec -T postgres pg_restore --list < "$file.part" >/dev/null 2>&1; then
+    rm -f "$file.part"
+    fail backup_failed "The database backup failed. No backup was written and nothing was changed."
+  fi
   mv "$file.part" "$file"; chmod 600 "$file"
   cp "$ENV_FILE" "$BACKUP_DIR/env-$stamp"; chmod 600 "$BACKUP_DIR/env-$stamp"
   # Keep the newest ten backups.
@@ -394,7 +406,9 @@ cmd_update() {
 
   say "Updating $current → $latest. Backing up first…"
   local backup_file migrations_before
-  backup_file="$(cmd_backup | tail -n 1)"
+  # Inside $(…) bash ignores set -e, so the result is checked here: no update without a backup.
+  backup_file="$(cmd_backup | tail -n 1)" && [ -s "$backup_file" ] \
+    || fail backup_failed "The backup before the update failed. Nothing was changed; the update will be tried again."
   migrations_before="$(migration_count)"
   local work; work="$(mktemp -d)"
   curl -fsSL --max-time 60 -o "$work/compose.yaml" "$RELEASES/download/v$latest/compose.yaml"
@@ -422,16 +436,30 @@ cmd_update() {
   cp "$work/compose.previous.yaml" "$DIR/compose.yaml"
   env_set CHECKDROP_VERSION "$current"
   UPDATE_WORK=""; rm -rf "$work"
-  # Migrations of the new version already ran: return the data to the moment before the update.
-  if [ "$(migration_count)" != "$migrations_before" ]; then
-    say "Restoring the database from before the update…"
-    restore_database "$backup_file"
-  else
-    compose up -d --remove-orphans >&2 || true
-  fi
+  # Migrations only add tables, columns and allowed values (a CI test guards this), so the previous
+  # version normally runs on the new schema and keeps everything written since the backup.
+  local migrated=0
+  [ "$(migration_count)" != "$migrations_before" ] && migrated=1
+  compose up -d --remove-orphans >&2 || true
   if wait_healthy app 240 && [ "$(running_release)" = "$current" ]; then
-    write_update_state "$latest" rolled_back "$current" "$latest" "Health check failed after update; returned to $current."
+    if [ "$migrated" = 1 ]; then
+      write_update_state "$latest" rolled_back "$current" "$latest" "Health check failed after update; returned to $current on the database schema of $latest. No data was restored."
+    else
+      write_update_state "$latest" rolled_back "$current" "$latest" "Health check failed after update; returned to $current."
+    fi
     fail rolled_back "Update to $latest failed and was rolled back to $current. Logs: ./checkdrop logs app"
+  fi
+  # Last resort: the previous version does not run on the new schema. Return the data to the moment
+  # before the update; whatever was written since the backup is lost.
+  if [ "$migrated" = 1 ]; then
+    say "$current did not start on the new database schema. Restoring the database from before the update…"
+    # Recorded first, so the state stays true if the restore itself stops with an error.
+    write_update_state "$latest" failed "$current" "$latest" "Update failed and $current did not start on the new database schema; restoring the backup made before the update."
+    restore_database "$backup_file"
+    if wait_healthy app 240 && [ "$(running_release)" = "$current" ]; then
+      write_update_state "$latest" rolled_back "$current" "$latest" "Health check failed after update and $current did not start on the new database schema; the database was restored from the backup made before the update. Changes since that backup were lost."
+      fail rolled_back "Update to $latest failed and was rolled back to $current with the database from before the update. Logs: ./checkdrop logs app"
+    fi
   fi
   write_update_state "$latest" failed "$current" "$latest" "Update and rollback both failed."
   fail update_failed "Update failed and the previous version did not start. Restore the newest file in backups/ with ./checkdrop restore."

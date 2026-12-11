@@ -23,11 +23,22 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The runner image ships PHP; the plugin tests stub the few WordPress functions they need.
+      - name: WordPress plugin
+        run: |
+          find integrations/wordpress -name '*.php' -print0 | xargs -0 -n1 php -l
+          php integrations/wordpress/tests/settings.php
+          php integrations/wordpress/tests/uninstall.php
       - run: pnpm run ci
-      - run: pnpm audit --prod --audit-level high
+      # The whole tree, development tools included: a high finding in a build-time tool still runs
+      # on developer machines. Document unavoidable ones in pnpm-workspace.yaml auditConfig.
+      - run: pnpm audit --audit-level high
       - name: Installation files
         run: |
-          bash -n checkdrop install.sh
+          bash -n checkdrop install.sh tests/installer/*.sh
+          bash tests/installer/backup.sh
+          bash tests/installer/rollback.sh
+          bash tests/installer/release.sh
           printf 'CHECKDROP_VERSION=0.0.0\nCHECKDROP_POSTGRES_PASSWORD=x\nCHECKDROP_PUBLIC_URL=http://localhost:8080\nCHECKDROP_OPERATOR_TOKEN=x\nCHECKDROP_PILOT_API_KEY=x\nCHECKDROP_EMBED_SIGNING_SECRET=x\nCHECKDROP_OBSERVATION_ENCRYPTION_KEY=x\nCHECKDROP_SITE_ADDRESS=http://localhost\n' > /tmp/ci.env
           docker compose --env-file /tmp/ci.env -f compose.yaml -f compose.build.yaml config --quiet
           # The API and administration addresses follow CHECKDROP_PUBLIC_URL unless set on their own.
@@ -36,9 +47,60 @@ jobs:
           printf 'CHECKDROP_PUBLIC_API_URL=https://api.example.com\n' >> /tmp/ci.env
           docker compose --env-file /tmp/ci.env -f compose.yaml config --format json \
             | jq -e '.services.app.environment | .CHECKDROP_PUBLIC_API_URL == "https://api.example.com" and .CHECKDROP_PUBLIC_ADMIN_URL == "http://localhost:8080"'
+          bash tests/infra/headers.sh
           for mode in password external; do
             docker run --rm -v "$PWD/infra/web/Caddyfile:/etc/caddy/Caddyfile:ro" -e CHECKDROP_ADMIN_AUTH=$mode \
               caddy:2.11.9-alpine caddy validate --config /etc/caddy/Caddyfile
           done
           docker run --rm -v "$PWD/infra/site/Caddyfile:/etc/caddy/Caddyfile:ro" \
             caddy:2.11.9-alpine caddy validate --config /etc/caddy/Caddyfile
+
+  # The PostgreSQL tests of packages/db skip themselves without a database. Here each gets its own
+  # disposable database on the same PostgreSQL major version as compose.yaml.
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test" --health-interval 2s --health-timeout 5s
+          --health-retries 30
+    env:
+      PGPASSWORD: test
+      CHECKDROP_ADDRESS_ADVICE_TEST_DATABASE_URL: postgresql://test:test@127.0.0.1:5432/checkdrop_address_advice_qa
+      CHECKDROP_ADDRESS_TEST_DATABASE_URL: postgresql://test:test@127.0.0.1:5432/checkdrop_address_qa
+      CHECKDROP_WRITES_TEST_DATABASE_URL: postgresql://test:test@127.0.0.1:5432/checkdrop_writes_qa
+      CHECKDROP_ACCESS_TEST_DATABASE_URL: postgresql://test:test@127.0.0.1:5432/checkdrop_access_qa
+      CHECKDROP_MIGRATIONS_TEST_DATABASE_URL: postgresql://test:test@127.0.0.1:5432/checkdrop_migrations_qa
+      # Used by the Monitor case-paging test (PR #125); harmless while that test does not exist.
+      CHECKDROP_MONITOR_TEST_DATABASE_URL: postgresql://test:test@127.0.0.1:5432/checkdrop_monitor_qa
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.33.0
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Databases
+        run: |
+          for name in address_advice address writes access migrations monitor; do
+            psql -h 127.0.0.1 -U test -d postgres -c "CREATE DATABASE checkdrop_${name}_qa"
+          done
+      - run: pnpm turbo run build --filter=@checkdrop/db
+      - name: PostgreSQL tests
+        run: |
+          set -o pipefail
+          pnpm --filter @checkdrop/db exec vitest run postgres.test --reporter=verbose \
+            | tee /tmp/db-tests.log
+          # A test file that skips itself would hide a missing variable; require that none skipped.
+          ! grep -E "skipped|↓" /tmp/db-tests.log

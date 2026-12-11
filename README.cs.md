@@ -26,7 +26,7 @@ formulář funguje přesně jako dřív.
    co by Checkdrop navrhl a jak by reagovali. Opravy zapínáte po jednotlivých polích. U každého pole
    zvolíte, jestli Checkdrop jen radí, nebo zastaví i odeslání s údaji, na které nejde doručit.
 
-   ![Monitor v administraci: co lidé napsali, co Checkdrop navrhl a jak reagovali](apps/web/public/frontpage/assets/monitor-light-20260908.webp)
+   ![Monitor v administraci: co lidé napsali, co Checkdrop navrhl a jak reagovali](apps/web/public/frontpage/assets/monitor-cs-20261211.webp)
 
 5. **Výpadek nic nezastaví.** Když Checkdrop neodpoví včas, formulář se odešle jako dřív.
 

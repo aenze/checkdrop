@@ -111,6 +111,35 @@ describe("person-name validation", () => {
     }
   });
 
+  it.each([
+    "Matías Novák",
+    "Elías García",
+    "Jan Šas",
+    "Petr Ďvos",
+    "Ali Mba",
+    "Jan Dis",
+    "Anna Msc",
+    "Maria De",
+  ])("keeps %s a complete private name", (input) => {
+    const result = validatePersonName(input);
+    expect(result.status, input).toBe("valid");
+    expect(result.normalized).toBe(input);
+  });
+
+  it.each(["Jan Novák a.s.", "Novák s.r.o.", "Bytové družstvo Lípa"])(
+    "still finds the company in %s",
+    (input) => {
+      const codes = validatePersonName(input).issues.map((issue) => issue.code);
+      expect(codes).toContain("person.company_name_in_contact");
+    },
+  );
+
+  it("still standardises written titles without treating a surname as one", () => {
+    expect(validatePersonName("Jan Novák mba.").suggestion).toBe("Jan Novák MBA");
+    expect(validatePersonName("Jan Novák dis.").suggestion).toBe("Jan Novák DiS.");
+    expect(validatePersonName("Ali MBA").status).toBe("invalid");
+  });
+
   it("normalizes a compact initial without treating it as a title", () => {
     const result = validatePersonName("j.Novák");
 

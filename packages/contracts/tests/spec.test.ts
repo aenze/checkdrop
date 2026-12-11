@@ -29,6 +29,13 @@ describe("OpenAPI source", () => {
     expect(document.paths["/v1/operator/observations/search"]?.post?.security).toEqual([
       { OperatorKey: [] },
     ]);
+    expect(document.paths["/v1/operator/observation-cases"]?.get?.security).toEqual([
+      { OperatorKey: [] },
+    ]);
+    expect(document.paths["/v1/operator/observation-cases/search"]?.post?.security).toEqual([
+      { OperatorKey: [] },
+    ]);
+    expect(source).toContain("ShadowObservationCaseList:");
     expect(source).toContain("The customer query stays in the request body");
     expect(document.paths["/v1/emails/validate"]?.post?.security).toEqual(validationSecurity);
     expect(document.paths["/v1/names/validate"]?.post?.security).toEqual(validationSecurity);

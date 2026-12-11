@@ -10,8 +10,10 @@ export function personNameRequirement(
     .replace(/[,;]+$/u, "")
     .trim();
   if (!name) return "Doplňte jméno i příjmení, ať se doručení nezpozdí.";
+  // Word edges by Unicode letters: \b is ASCII-only, so "Matías" would contain "as" (a.s.).
+  // No lookbehind, which older Safari in shop pages does not parse.
   if (
-    /(?:\bs\.?\s*r\.?\s*o\.?\b|\ba\.?\s*s\.?\b|\bspol\.?\s+s\s+r\.?\s*o\.?\b|\bv\.?\s*o\.?\s*s\.?\b|\bdružstvo\b)/iu.test(
+    /(?:^|[^\p{L}\p{N}])(?:s\.?\s*r\.?\s*o\.?|a\.?\s*s\.?|spol\.?\s+s\s+r\.?\s*o\.?|v\.?\s*o\.?\s*s\.?|družstvo)(?![\p{L}\p{N}])/iu.test(
       name,
     )
   ) {
@@ -26,11 +28,22 @@ export function personNameRequirement(
   }
   const prefix =
     /^(?:(?:Ing\.\s*arch\.|PharmDr\.|MUDr\.|MDDr\.|MVDr\.|JUDr\.|PhDr\.|RNDr\.|ThDr\.|BcA\.|Ing\.|Mgr\.|MgA\.|Bc\.|doc\.|prof\.)\s*)+/iu;
-  const suffix = /(?:[\s,]+(?:Ph\.D\.|Th\.D\.|LL\.M\.|DiS\.|DrSc\.|CSc\.|DSc\.|MBA|MSc\.|MPA))+$/iu;
-  name = name.replace(prefix, "").replace(suffix, "").trim();
-  const parts = name
-    .split(/\p{White_Space}+/u)
-    .filter((token) => !/^(de|van|von|der|da|di|la|le)$/iu.test(token));
+  const dottedSuffix = /[\s,]+(?:Ph\.D\.|Th\.D\.|LL\.M\.|DiS\.|DrSc\.|CSc\.|DSc\.|MSc\.)$/iu;
+  // Without dots only in capitals: "Ali Mba" is a surname, not MBA.
+  const capitalSuffix = /[\s,]+(?:MBA|MPA)$/u;
+  name = name.replace(prefix, "");
+  for (let previous = ""; previous !== name; ) {
+    previous = name;
+    name = name.replace(dottedSuffix, "").replace(capitalSuffix, "");
+  }
+  name = name.trim();
+  const tokens = name.split(/\p{White_Space}+/u);
+  // A particle ends a name only as a capitalised surname ("Maria De").
+  const parts = tokens.filter(
+    (token, index) =>
+      !/^(de|van|von|der|da|di|la|le)$/iu.test(token) ||
+      (index > 0 && index === tokens.length - 1 && /^\p{Lu}/u.test(token)),
+  );
   const complete = parts.filter(
     (token) =>
       /^[\p{L}\p{M}]+(?:[-'’][\p{L}\p{M}]+)*$/u.test(token) &&

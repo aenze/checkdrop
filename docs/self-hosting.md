@@ -51,7 +51,25 @@ The administration shows the running version, a newer one if available, and the 
 Manual: `./checkdrop update --check`, `./checkdrop update`. Turn automatic updates off with
 `CHECKDROP_AUTO_UPDATE=false` in `.env`.
 
-Migrations only add tables and columns, so a rolled-back server keeps working on the newer schema.
+A released `compose.yaml` names the server and web images by digest (`…-server:<version>@sha256:…`),
+so the images an installation runs cannot change after the release, even if a tag is pushed again.
+
+### When the new version does not start
+
+The migrations of the new version may already have run. `checkdrop` then:
+
+1. starts the previous version on the new schema. Migrations only add tables, columns and allowed
+   values, and a test in CI fails for a migration that drops, renames or rewrites something, so the
+   previous version normally keeps working and nothing written since the backup is lost. The update
+   is recorded as `rolled_back`;
+2. only if the previous version does not become healthy on the new schema either, restores the
+   database from the backup made at the start of the update and starts the previous version again.
+   Whatever the server wrote between that backup and the restore (usually a few minutes of checks)
+   is lost. This is also recorded as `rolled_back`, with a message that says the database was
+   restored;
+3. if that fails too, records `failed`. Restore the newest file in `backups/` by hand.
+
+A version that failed is not retried automatically; `./checkdrop update` tries it again.
 
 ## Backups and moving
 

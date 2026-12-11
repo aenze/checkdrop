@@ -641,6 +641,17 @@
   overflow-x: auto;
 }
 
+/* The pager scrolls the list into view below the sticky top bar. */
+.monitor-table-shell {
+  scroll-margin-top: 56px;
+}
+
+.case-detail-limit {
+  margin: 8px 0 0;
+  color: #6f7b8c;
+  font-size: 12px;
+}
+
 .case-detail-table {
   width: 100%;
   min-width: 1120px;

@@ -8,6 +8,7 @@ export * from "./customer-team.js";
 export * from "./instance-status.js";
 export * from "./integration.js";
 export * from "./pilot.js";
+export * from "./retention.js";
 export * from "./ruian.js";
 export * from "./shadow-observation.js";
 export * from "./shadow-observation-crypto.js";

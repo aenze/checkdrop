@@ -88,6 +88,19 @@ describe("Czech country pack", () => {
     }
   });
 
+  it.each([
+    ["420 123 456", "+420420123456"],
+    ["420 777 123 456", "+420777123456"],
+    ["00420 777 123 456", "+420777123456"],
+    ["777 123 456", "+420777123456"],
+  ])("reads %s as a Czech number", (input, normalized) => {
+    expect(validateCzechPhone(input)).toMatchObject({ status: "correctable", normalized });
+  });
+
+  it.each(["0777 123 456", "77 123 456", "420 77 123 456"])("rejects %s", (input) => {
+    expect(validateCzechPhone(input).status).toBe("invalid");
+  });
+
   it("creates deterministic address search fixtures", () => {
     for (const fixture of addressCases) {
       expect(normalizeCzechAddressSearch(fixture.input)).toBe(fixture.normalized);

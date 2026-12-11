@@ -4,6 +4,7 @@ const ALGORITHM = "aes-256-gcm";
 const ENVELOPE_VERSION = "v1";
 const IV_BYTES = 12;
 const KEY_BYTES = 32;
+const TAG_BYTES = 16;
 
 export interface ShadowObservationCipher {
   encrypt(value: string, associatedData: string): string;
@@ -46,9 +47,15 @@ export function createShadowObservationCipher(
       ) {
         throw new Error("Unsupported shadow observation encryption envelope.");
       }
-      const decipher = createDecipheriv(ALGORITHM, key, Buffer.from(encodedIv, "base64url"));
+      const iv = Buffer.from(encodedIv, "base64url");
+      const tag = Buffer.from(encodedTag, "base64url");
+      // GCM would otherwise accept a tag cut down to 4 bytes, which makes forgery far cheaper.
+      if (iv.length !== IV_BYTES || tag.length !== TAG_BYTES) {
+        throw new Error("Unsupported shadow observation encryption envelope.");
+      }
+      const decipher = createDecipheriv(ALGORITHM, key, iv, { authTagLength: TAG_BYTES });
       decipher.setAAD(Buffer.from(associatedData, "utf8"));
-      decipher.setAuthTag(Buffer.from(encodedTag, "base64url"));
+      decipher.setAuthTag(tag);
       return Buffer.concat([
         decipher.update(Buffer.from(encodedCiphertext, "base64url")),
         decipher.final(),

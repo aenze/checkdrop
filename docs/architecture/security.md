@@ -59,7 +59,7 @@ the secrets in `.env` and the database.
   counters or spend the site's budget. Verified-key storage still refuses new allocations at
   capacity, with a retry delay until the earliest expiry. Expired counters are swept at most once
   per second.
-- Staging publishes the trusted nginx ingress only on `127.0.0.1:14371`. The checked-in nginx
+- On the hosted service, host nginx forwards to the installation on `127.0.0.1:14371`. The checked-in nginx
   snippets restrict origins to Cloudflare ranges and replace X-Forwarded-For with
   `$http_cf_connecting_ip`; do not change this to `$proxy_add_x_forwarded_for`. Direct IPv6 ingress
   through Docker's IPv4 userland proxy may expose only the bridge gateway; preserving IPv6 client

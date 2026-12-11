@@ -28,6 +28,7 @@ import { type Context, Hono } from "hono";
 import { requestId } from "hono/request-id";
 import { registerAdminAuthRoutes } from "./admin-auth.js";
 import { extractApiKeyPrefix, hashIdempotencyKey, verifyApiKey } from "./api-key.js";
+import { readBoundedBody } from "./bounded-body.js";
 import { createClientAddressResolver } from "./client-address.js";
 import {
   countryPacks,
@@ -38,6 +39,7 @@ import {
 import { lookupEmailDns } from "./dns.js";
 import { createCachedEmailDnsLookup } from "./email-dns-cache.js";
 import { type EmbedAsset, loadEmbedAsset } from "./embed-asset.js";
+import { createEmbedWriteQuota, type EmbedWriteQuota } from "./embed-write-quota.js";
 import { type InstanceConfig, PROBLEM_TYPE_BASE, readInstanceConfig } from "./instance-config.js";
 import { readUpdateState, type UpdateState } from "./instance-state.js";
 import { registerOperatorIntegrationRoutes } from "./operator-integrations.js";
@@ -115,6 +117,8 @@ export interface AppDependencies {
   readonly monotonicNow?: () => number;
   readonly randomId?: () => string;
   readonly rateLimiter?: PilotRateLimiter;
+  /** Daily storing quota per hosted site; checks keep answering above it. */
+  readonly embedWriteQuota?: EmbedWriteQuota;
   readonly trustedProxyAddresses?: readonly string[];
   /** Lifetime of cached runtime integrations; 0 reads the store on every request. */
   readonly runtimeCacheTtlMs?: number;
@@ -229,6 +233,8 @@ interface ClientMetadata {
   readonly formId?: string | null;
   readonly formName?: string | null;
   readonly checkoutSessionRef?: string | null;
+  /** The hosted site used up today's storing quota: answer, but store nothing. */
+  readonly writesPaused?: boolean;
 }
 
 interface ValidationEnvelope {
@@ -353,8 +359,11 @@ export function createApp(dependencies: AppDependencies = {}) {
       whenBusy: (query) => unavailableCompanySearch(query),
     },
   );
-  // Companies seen in ARES answers, used for IČO prefix suggestions without another request.
+  // Companies seen in ARES answers, used for IČO prefix suggestions without another request. Kept
+  // per project: one shop must not see which companies the customers of another shop looked up.
   const knownCompanies = new BoundedMap<string, AresCompany>(5_000);
+  const knownCompanyKey = (apiKey: PilotApiKeyRecord, ico: string) =>
+    `${apiKey.projectRef.length}:${apiKey.projectRef}:${ico}`;
   const pilotStore = resolvePilotStore(dependencies);
   const observationEncryptionKey =
     dependencies.observationEncryptionKey ??
@@ -421,6 +430,9 @@ export function createApp(dependencies: AppDependencies = {}) {
   const embedETag = `"${embedAsset.sha256.slice(0, 32)}"`;
   const embedSigningSecret =
     dependencies.embedSigningSecret ?? process.env.CHECKDROP_EMBED_SIGNING_SECRET ?? null;
+  const embedWriteQuota = dependencies.embedWriteQuota ?? createEmbedWriteQuota();
+  const consumeEmbedWrite = (integrationId: string) =>
+    embedWriteQuota.consume(integrationId, now());
   const authenticateValidation = (context: Context) =>
     measureRequestPhase(context, "auth", () =>
       authenticateValidationRequest(
@@ -430,6 +442,7 @@ export function createApp(dependencies: AppDependencies = {}) {
         embedSigningSecret,
         rateLimiter,
         clientAddress,
+        consumeEmbedWrite,
       ),
     );
 
@@ -713,6 +726,8 @@ export function createApp(dependencies: AppDependencies = {}) {
     if (clientMetadata instanceof Response) return clientMetadata;
     const validationLimit = consumeValidationLimit(rateLimiter, authenticated);
     if (!validationLimit.allowed) return rateLimited(context, validationLimit);
+    const idempotencyKey = resolveIdempotencyKey(context);
+    if (typeof idempotencyKey !== "string") return idempotencyKey;
     const body = await readJsonObject(context, authenticated);
     if (body instanceof Response) return body;
     if (!hasOnlyKeys(body, ["query", "country", "limit"])) {
@@ -734,9 +749,13 @@ export function createApp(dependencies: AppDependencies = {}) {
     let result: AresAutocompleteResult;
     const startedAt = monotonicNow();
     if (/^\d{3,7}$/.test(query)) {
-      const companies = [...knownCompanies.values()]
-        .filter((company) => company.ico.startsWith(query))
-        .slice(0, limit);
+      const prefix = knownCompanyKey(authenticated.apiKey, query);
+      const companies: AresCompany[] = [];
+      for (const [key, company] of knownCompanies.entries()) {
+        if (!key.startsWith(prefix)) continue;
+        companies.push(company);
+        if (companies.length >= limit) break;
+      }
       result = {
         object: "company_suggestion_list",
         provider: "ares",
@@ -748,7 +767,9 @@ export function createApp(dependencies: AppDependencies = {}) {
       };
     } else {
       result = await searchCompanies(query, limit);
-      for (const company of result.companies) knownCompanies.set(company.ico, company);
+      for (const company of result.companies) {
+        knownCompanies.set(knownCompanyKey(authenticated.apiKey, company.ico), company);
+      }
     }
     const durationMs = elapsedMilliseconds(startedAt, monotonicNow());
     const usageFailure = await recordUsage(
@@ -757,7 +778,12 @@ export function createApp(dependencies: AppDependencies = {}) {
       authenticated.apiKey,
       "company.autocomplete",
       result.status,
-      hashIdempotencyKey(authenticated.rawKey, `company.autocomplete:${cacheKey}`),
+      // One usage event per request, like the other operations; the query alone would count each
+      // distinct query once per site, ever.
+      hashIdempotencyKey(
+        authenticated.rawKey,
+        JSON.stringify({ operation: "company.autocomplete", idempotencyKey, query: cacheKey }),
+      ),
       clientMetadata,
       durationMs,
       now,
@@ -850,6 +876,7 @@ export function createApp(dependencies: AppDependencies = {}) {
       return problem(context, 400, "Invalid request", "Unsupported checkout event.");
     if (!checkoutEventStore)
       return problem(context, 503, "Unavailable", "Checkout measurement unavailable.");
+    if (metadata.writesPaused) return context.body(null, 204, { "Cache-Control": "no-store" });
     try {
       await checkoutEventStore.record({
         projectRef: authenticated.apiKey.projectRef,
@@ -946,6 +973,8 @@ export function createApp(dependencies: AppDependencies = {}) {
     ) {
       return problem(context, 400, "Invalid request", "Field 'changed_fields' is not supported.");
     }
+    if (authenticated.trustedClientMetadata?.writesPaused)
+      return context.body(null, 204, { "Cache-Control": "no-store" });
     try {
       await shadowObservationStore.recordAssistInteraction({
         projectRef: authenticated.apiKey.projectRef,
@@ -1619,7 +1648,12 @@ export function createApp(dependencies: AppDependencies = {}) {
 
     const validationStartedAt = monotonicNow();
     const validated = await validateCompanyIdWithAres(lookupAres, body.company_id, now);
-    if (validated.company) knownCompanies.set(validated.company.ico, validated.company);
+    if (validated.company) {
+      knownCompanies.set(
+        knownCompanyKey(authenticated.apiKey, validated.company.ico),
+        validated.company,
+      );
+    }
     const durationMs = elapsedMilliseconds(validationStartedAt, monotonicNow());
     const envelope: ValidationEnvelope = {
       id: randomId(),
@@ -2147,6 +2181,7 @@ async function authenticateValidationRequest(
   embedSigningSecret: string | null,
   rateLimiter: PilotRateLimiter,
   clientAddress: (context: Context) => string,
+  consumeEmbedWrite: (integrationId: string) => boolean,
 ): Promise<AuthenticatedRequest | Response> {
   const siteKey = context.req.query("site")?.trim();
   if (!siteKey)
@@ -2167,6 +2202,7 @@ async function authenticateValidationRequest(
     embedSigningSecret,
     rateLimiter,
     clientAddress(context),
+    consumeEmbedWrite,
   );
 }
 
@@ -2177,6 +2213,7 @@ async function authenticateEmbedRequest(
   embedSigningSecret: string | null,
   rateLimiter: PilotRateLimiter,
   clientAddress: string,
+  consumeEmbedWrite: (integrationId: string) => boolean,
 ): Promise<AuthenticatedRequest | Response> {
   const match = /^cdp_site_([A-Za-z0-9-]{3,80})$/.exec(siteKey);
   if (!match?.[1]) return embedForbidden(context);
@@ -2249,15 +2286,22 @@ async function authenticateEmbedRequest(
   // The origin is verified, so even a 429 carries CORS headers and the script can read Retry-After.
   context.header("Access-Control-Allow-Origin", origin);
   context.header("Vary", "Origin");
-  // Preflights are free; each shopper's session has its own budget under a site-wide ceiling.
+  // Preflights are free; each shopper's session and network address has its own budget under a
+  // site-wide ceiling.
   if (context.req.method !== "OPTIONS") {
     const limit = rateLimiter.consumeEmbed(
       siteKey,
       checkoutSessionId?.toLowerCase() ?? null,
       embedRateLimitBucket(context.req.path),
+      clientAddress,
     );
     if (!limit.allowed) return rateLimited(context, limit);
   }
+  // Configuration reads store nothing and do not count toward the daily storing quota.
+  const writesPaused =
+    context.req.method !== "OPTIONS" &&
+    context.req.path !== "/v1/integration/config" &&
+    !consumeEmbedWrite(integration.id);
 
   const checkoutSessionRef = checkoutSessionId
     ? createHmac("sha256", embedSigningSecret)
@@ -2284,6 +2328,7 @@ async function authenticateEmbedRequest(
       formId: selectedForm?.id ?? null,
       formName: selectedForm?.name ?? null,
       checkoutSessionRef,
+      ...(writesPaused ? { writesPaused: true } : {}),
     },
     embed: true,
   };
@@ -2333,6 +2378,7 @@ async function recordUsage(
   units = 1,
 ): Promise<Response | null> {
   if (!pilotStore) throw new Error("Authenticated requests always have a pilot store.");
+  if (clientMetadata.writesPaused) return null;
 
   try {
     await measureRequestPhase(context, "usage", () =>
@@ -2376,6 +2422,10 @@ async function recordShadowPreview(
   randomId: () => string,
 ): Promise<void> {
   if (clientMetadata.observationMode !== "preview") return;
+  if (clientMetadata.writesPaused) {
+    context.header("X-Checkdrop-Observation", "paused");
+    return;
+  }
   if (!store || !clientMetadata.clientName) {
     context.header("X-Checkdrop-Observation", "unavailable");
     return;
@@ -2548,35 +2598,6 @@ async function readJsonObject(
     return problem(context, 400, "Invalid request", "Request body must be a JSON object.");
   }
   return body as Record<string, unknown>;
-}
-
-async function readBoundedBody(
-  body: ReadableStream<Uint8Array> | null,
-  limit: number,
-): Promise<Uint8Array | null> {
-  const reader = body?.getReader();
-  if (!reader) return new Uint8Array();
-
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > limit) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-
-  const result = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    result.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return result;
 }
 
 function validationPolicy(value: unknown): "assist" | "standard" | "strict" | null {

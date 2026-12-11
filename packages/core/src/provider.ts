@@ -1,21 +1,11 @@
-export const providerHealthStates = [
-  "available",
-  "degraded",
-  "unavailable",
-  "not_checked",
-] as const;
+export type ProviderHealth = "available" | "degraded" | "unavailable" | "not_checked";
 
-export type ProviderHealth = (typeof providerHealthStates)[number];
-
-export const providerLookupStates = [
-  "confirmed",
-  "not_found",
-  "invalid_input",
-  "unavailable",
-  "invalid_response",
-] as const;
-
-export type ProviderLookupState = (typeof providerLookupStates)[number];
+export type ProviderLookupState =
+  | "confirmed"
+  | "not_found"
+  | "invalid_input"
+  | "unavailable"
+  | "invalid_response";
 
 /**
  * Stable, redacted evidence about one external-source lookup.
