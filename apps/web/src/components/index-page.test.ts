@@ -42,9 +42,16 @@ describe("public landing page", () => {
     }
   });
 
-  it("leaves the English-only showreel off the Czech page", () => {
-    expect(czech).not.toContain("showreel");
-    expect(page).toContain("showreel");
+  it("plays each language its own showreel, loaded only on request", () => {
+    expect(page).toContain("/frontpage/assets/showreel-20261211.mp4");
+    expect(czech).toContain("/frontpage/assets/showreel-cs-20261219.mp4");
+    expect(czech).toContain("/frontpage/assets/showreel-poster-cs-20261218.webp");
+    expect(czech).not.toContain("showreel-20261211.mp4");
+    expect(czech).not.toContain("Klip je v angličtině");
+    for (const source of [page, czech]) {
+      expect(source).toContain('<video id="showreel" preload="none" playsinline');
+      expect(source).toContain('id="showreel-play"');
+    }
   });
 
   it("sends inquiries through the form that runs Checkdrop, not through a mail client", () => {
