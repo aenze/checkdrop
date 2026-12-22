@@ -17,7 +17,7 @@
     "@checkdrop/db": "workspace:*",
     "@checkdrop/pack-cz": "workspace:*",
     "@hono/node-server": "2.1.11",
-    "hono": "4.13.23",
+    "hono": "4.13.27",
     "jose": "^6.3.0",
     "parse5": "8.1.1"
   },

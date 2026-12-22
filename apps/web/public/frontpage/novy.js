@@ -68,6 +68,18 @@
       allOk: "Vše potvrzeno",
       one: "1 návrh k potvrzení",
       many: (n) => `${n} návrhy k potvrzení`,
+      emailSyntax: "Neplatný formát e-mailu",
+      emailNoDns: "Doména neexistuje",
+      emailNoMx: "Doména nepřijímá poštu",
+      emailInvalid: "Neplatný e-mail",
+      phoneInvalid: "Telefon musí mít 9 číslic",
+      phoneForeign: "Použijte české číslo s +420",
+      addrNone: "Adresu jsme nenašli",
+      addrChars: "Adresa obsahuje neplatné znaky",
+      addrUnavailable: "Adresu teď nejde ověřit",
+      zipInvalid: "PSČ má mít 5 číslic",
+      fixOne: "1 údaj k opravě",
+      fixMany: (n) => `${n} údaje k opravě`,
     },
     en: {
       typo: "Typo in the domain",
@@ -82,6 +94,18 @@
       allOk: "All confirmed",
       one: "1 suggestion to confirm",
       many: (n) => `${n} suggestions to confirm`,
+      emailSyntax: "Invalid e-mail format",
+      emailNoDns: "Domain does not exist",
+      emailNoMx: "Domain does not accept mail",
+      emailInvalid: "Invalid e-mail",
+      phoneInvalid: "The phone number must have 9 digits",
+      phoneForeign: "Use a Czech number with +420",
+      addrNone: "Address not found",
+      addrChars: "The address contains invalid characters",
+      addrUnavailable: "The address cannot be checked right now",
+      zipInvalid: "The postal code must have 5 digits",
+      fixOne: "1 field to fix",
+      fixMany: (n) => `${n} fields to fix`,
     },
   };
   const T = I18N[(document.documentElement.lang || "cs").slice(0, 2)] || I18N.cs;
@@ -136,16 +160,29 @@
   const versions = { email: 0, address: 0 };
 
   function setRow(row, state, status) {
-    row.classList.remove("is-suggest", "is-ok");
+    row.classList.remove("is-suggest", "is-ok", "is-error");
     if (state) row.classList.add(state);
     row.querySelector(".fstatus").textContent = status;
   }
+  // The demo runs the strict setting: a value the service rejects is marked and the order cannot
+  // continue until it is fixed. Mistakes come first in the counter, suggestions after them.
+  const rows = [rowEmail, rowPhone, rowAddr];
+  const marked = (state) => rows.filter((row) => row.classList.contains(state)).length;
   function count() {
-    const n =
-      (rowEmail.classList.contains("is-suggest") ? 1 : 0) +
-      (rowAddr.classList.contains("is-suggest") ? 1 : 0);
+    const errors = marked("is-error");
+    const n = marked("is-suggest");
     const empty = !email.value && !phone.value && !street.value;
-    $("f-count").textContent = empty ? T.waiting : n === 0 ? T.allOk : n === 1 ? T.one : T.many(n);
+    $("f-count").textContent = empty
+      ? T.waiting
+      : errors === 1
+        ? T.fixOne
+        : errors > 1
+          ? T.fixMany(errors)
+          : n === 0
+            ? T.allOk
+            : n === 1
+              ? T.one
+              : T.many(n);
   }
 
   // Live lookups go to the anonymous demo route with a server-side key. Failures and
@@ -186,11 +223,19 @@
     setRow(rowEmail, "is-suggest", T.typo);
     count();
   }
-  function checkEmail() {
+  const EMAIL_ISSUES = {
+    "email.syntax_invalid": "emailSyntax",
+    "email.domain_no_dns": "emailNoDns",
+    "email.domain_no_mx": "emailNoMx",
+  };
+  function checkEmail(commit) {
     const v = email.value.trim();
     const at = v.indexOf("@");
     const domain = at > -1 ? v.slice(at + 1).toLowerCase() : "";
     const fix = TYPO[domain];
+    const shaped = at > 0 && domain.includes(".");
+    // Leaving the field settles nothing by itself: a verdict that is already shown stays.
+    if (commit && (shaped || !v || emailDone)) return;
     versions.email++;
     clearTimeout(timers.email);
     if (!emailDone && fix) {
@@ -199,24 +244,47 @@
     }
     $("s-email").hidden = true;
     if (emailDone && at > 0) setRow(rowEmail, "is-ok", T.emailOk);
+    else if (commit) setRow(rowEmail, "is-error", T.emailSyntax);
     else setRow(rowEmail, "", v ? T.none : T.waiting);
     count();
-    if (!emailDone && at > 0 && domain.includes(".")) {
+    if (!emailDone && shaped) {
       live("email", "emails/validate", { email: v, policy: "assist" }, (result) => {
         if (email.value.trim() !== v) return;
         if (typeof result.suggestion === "string" && result.suggestion !== v) {
           showEmailSuggestion(result.suggestion);
+        } else if (result.status === "invalid") {
+          const issues = Array.isArray(result.issues) ? result.issues : [];
+          const known = issues.map((issue) => EMAIL_ISSUES[issue?.code]).find(Boolean);
+          setRow(rowEmail, "is-error", T[known || "emailInvalid"]);
+          count();
+        } else if (result.status === "valid") {
+          setRow(rowEmail, "is-ok", T.emailOk);
+          count();
         }
       });
     }
   }
 
+  // The phone never leaves the browser. The rule is the one the service applies to Czech numbers:
+  // nine digits, with or without the +420 dialling code.
   function checkPhone(commit) {
     const v = phone.value.trim();
-    let d = v.replace(/\D/g, "");
-    if (d.length === 14 && d.indexOf("00420") === 0) d = d.slice(5);
-    if (d.length === 12 && d.indexOf("420") === 0) d = d.slice(3);
-    const f = d.length === 9 ? d.replace(/(\d{3})(\d{3})(\d{3})/, "+420 $1 $2 $3") : "";
+    const compact = v.replace(/[\s()./-]/g, "");
+    const dialled = /^(?:\+|00)(.*)$/.exec(compact);
+    let d = dialled ? dialled[1] : compact;
+    let foreign = false;
+    if (dialled) {
+      if (d.indexOf("420") === 0) d = d.slice(3);
+      else if (/^\d{3}/.test(d)) foreign = true;
+      else if (/^\d*$/.test(d)) d = "";
+    } else if (d.length === 12 && d.indexOf("420") === 0) {
+      d = d.slice(3);
+    }
+    const digitsOnly = /^\d*$/.test(d);
+    const f =
+      digitsOnly && !foreign && d.length === 9
+        ? d.replace(/(\d{3})(\d{3})(\d{3})/, "+420 $1 $2 $3")
+        : "";
     if (f && f !== v) {
       if (commit) {
         phone.value = f;
@@ -226,9 +294,17 @@
       }
     } else if (f) {
       setRow(rowPhone, "is-ok", T.phoneValid);
+    } else if (!v) {
+      setRow(rowPhone, "", T.waiting);
+    } else if (foreign) {
+      setRow(rowPhone, "is-error", T.phoneForeign);
+    } else if (!digitsOnly || d.length > 9 || commit) {
+      // Too short is a mistake only once the customer leaves the field.
+      setRow(rowPhone, "is-error", T.phoneInvalid);
     } else {
-      setRow(rowPhone, "", v ? T.none : T.waiting);
+      setRow(rowPhone, "", T.none);
     }
+    count();
   }
 
   function renderAddressOptions(options, source) {
@@ -255,13 +331,38 @@
     if (options.length) setRow(rowAddr, "is-suggest", T.addrIncomplete);
     count();
   }
-  function checkAddr() {
+  function checkAddr(commit) {
     const f = fold(street.value);
-    const hit = STREETS.find((entry) => f && f.indexOf(entry.m) === 0);
+    const town = fold(city.value);
+    const digits = zip.value.replace(/\s/g, "");
+    // A postal code still being typed is neither wrong nor part of the lookup yet.
+    const zipWrong =
+      !/^\d{0,5}$/.test(digits) || (commit && digits.length > 0 && digits.length < 5);
+    const code = digits.length === 5 ? zip.value.trim() : "";
+    const entry = STREETS.find((item) => f && f.indexOf(item.m) === 0);
+    // A built-in example is offered only for the town the customer typed, if any.
+    const local = entry
+      ? entry.o.filter(
+          (o) => !town || fold(o.c).indexOf(town) === 0 || town.indexOf(fold(o.c)) === 0,
+        )
+      : [];
     versions.address++;
     clearTimeout(timers.address);
-    if (!addrDone && hit) {
-      renderAddressOptions(hit.o, "RÚIAN");
+    // Letters, digits and the punctuation an address uses; anything else cannot be an address.
+    const plain = /^[\p{L}\p{M}\d\s.,'’()/-]*$/u;
+    const wrong = zipWrong
+      ? T.zipInvalid
+      : plain.test(street.value) && plain.test(city.value)
+        ? ""
+        : T.addrChars;
+    if (!addrDone && wrong) {
+      renderAddressOptions([], "RÚIAN");
+      setRow(rowAddr, "is-error", wrong);
+      count();
+      return;
+    }
+    if (!addrDone && local.length) {
+      renderAddressOptions(local, "RÚIAN");
       return;
     }
     renderAddressOptions([], "RÚIAN");
@@ -269,21 +370,44 @@
     else setRow(rowAddr, "", street.value ? T.none : T.waiting);
     count();
     if (!addrDone && f.length >= 4) {
-      const typed = street.value;
+      // The whole address goes to the lookup, so a street is searched in the typed town.
+      const components = {
+        street_line: street.value.slice(0, 200),
+        city: city.value.slice(0, 80),
+        postal_code: code.slice(0, 10),
+      };
+      const query = [
+        components.street_line.trim(),
+        components.city.trim(),
+        components.postal_code.trim(),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .slice(0, 256);
+      const typed = [street.value, city.value, zip.value].join("\n");
       live(
         "address",
         "addresses/autocomplete",
-        { query: typed, country: "CZ", limit: 3 },
+        { query, country: "CZ", limit: 3, components },
         (result) => {
-          if (street.value !== typed) return;
-          const options = Array.isArray(result.suggestions) ? result.suggestions : [];
-          renderAddressOptions(
-            options
-              .filter((s) => typeof s.label === "string")
-              .slice(0, 3)
-              .map((s) => ({ s: s.label, c: "", z: "" })),
-            "RÚIAN",
-          );
+          if ([street.value, city.value, zip.value].join("\n") !== typed) return;
+          const options = (Array.isArray(result.suggestions) ? result.suggestions : [])
+            .filter((s) => typeof s.label === "string")
+            .slice(0, 3)
+            .map((s) => {
+              const line = s.village_street_line || s.street_line;
+              return [line, s.city, s.postal_code].every((part) => typeof part === "string" && part)
+                ? { s: line, c: s.city, z: s.postal_code.replace(/^(\d{3})(\d{2})$/, "$1 $2") }
+                : { s: s.label, c: "", z: "" };
+            });
+          renderAddressOptions(options, "RÚIAN");
+          if (!options.length && result.status === "no_match") {
+            setRow(rowAddr, "is-error", T.addrNone);
+            count();
+          } else if (!options.length && result.status === "unavailable") {
+            // The lookup itself failed: say so, and do not hold the order because of it.
+            setRow(rowAddr, "", T.addrUnavailable);
+          }
         },
       );
     }
@@ -302,11 +426,20 @@
     emailDone = true;
     checkEmail();
   });
+  email.addEventListener("blur", () => checkEmail(true));
   phone.addEventListener("input", () => checkPhone(false));
   phone.addEventListener("blur", () => checkPhone(true));
-  street.addEventListener("input", () => {
-    addrDone = false;
-    checkAddr();
+  for (const part of [street, city, zip]) {
+    part.addEventListener("input", () => {
+      addrDone = false;
+      checkAddr();
+    });
+  }
+  // Leaving a half-typed postal code marks it. With suggestions on screen nothing is redrawn: the
+  // blur comes before the click on a suggestion, and picking one fills the postal code anyway.
+  zip.addEventListener("blur", () => {
+    const partial = /^\d{1,4}$/.test(zip.value.replace(/\s/g, ""));
+    if (partial && !addrDone && $("s-addr").hidden) checkAddr(true);
   });
   function fill(values) {
     email.value = values.email;
@@ -320,7 +453,13 @@
     checkPhone(false);
     checkAddr();
   }
-  $("f-reset").addEventListener("click", () => fill(INITIAL));
+  // Strict setting: with a rejected value the order does not continue; the first such field gets
+  // the focus instead.
+  $("f-reset").addEventListener("click", () => {
+    const wrong = rows.find((row) => row.classList.contains("is-error"));
+    if (wrong) wrong.querySelector("input").focus();
+    else fill(INITIAL);
+  });
 
   // The demo plays by itself: a visitor types a typo, Checkdrop suggests the fix, the visitor
   // accepts it; the phone is normalised; an address is picked from RÚIAN. It loops while the card

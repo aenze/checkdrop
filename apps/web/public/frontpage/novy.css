@@ -35,6 +35,8 @@
   --amber-soft: rgba(242, 180, 65, 0.12);
   --green: #46d38a;
   --green-soft: rgba(70, 211, 138, 0.12);
+  --red: #ff7a7a;
+  --red-soft: rgba(255, 122, 122, 0.12);
   --r: 14px;
 }
 * {
@@ -315,6 +317,9 @@ h2 {
 .frow.is-ok {
   border-color: rgba(70, 211, 138, 0.4);
 }
+.frow.is-error {
+  border-color: rgba(255, 122, 122, 0.55);
+}
 .ficon {
   flex-shrink: 0;
   width: 34px;
@@ -332,6 +337,10 @@ h2 {
 .frow.is-ok .ficon {
   background: var(--green-soft);
   color: var(--green);
+}
+.frow.is-error .ficon {
+  background: var(--red-soft);
+  color: var(--red);
 }
 .ficon svg {
   width: 18px;
@@ -372,6 +381,12 @@ h2 {
 }
 .frow.is-ok .fstatus::before {
   background: var(--green);
+}
+.frow.is-error .fstatus {
+  color: var(--red);
+}
+.frow.is-error .fstatus::before {
+  background: var(--red);
 }
 .frow input {
   width: 100%;
