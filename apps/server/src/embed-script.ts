@@ -2662,9 +2662,14 @@ function checkdropEmbedRuntime(
       const number = value.slice(own[0].length).replace(/\p{Cf}/gu, "");
       return `+${number.replace(/^(\d+)\)/, "$1").trim()}`;
     }
+    if (value.startsWith("00")) return `+${value.slice(2).trim()}`;
     // The same without the plus. No Czech number has twelve digits.
     const digits = value.startsWith("+") ? value.replace(/\D/g, "") : "";
-    return /^42042[01]\d{9}$/.test(digits) ? `+${digits.slice(3)}` : value;
+    if (/^42042[01]\d{9}$/.test(digits)) return `+${digits.slice(3)}`;
+    // A Slovak mobile the way it is written at home: 0905 123 456. No Czech number starts with a 0.
+    const compact = value.replace(/[\s()./-]|\p{Cf}/gu, "");
+    const slovak = /^(?:\+420)?0(9\d\d)(\d{3})(\d{3})$/.exec(compact);
+    return slovak ? `+421 ${slovak.slice(1).join(" ")}` : value;
   }
 
   function formatCzechPhoneControl(control: ValueControl, inserted: boolean) {
@@ -2684,6 +2689,9 @@ function checkdropEmbedRuntime(
     }
     const digits = raw.replace(/\D/g, "");
     if (raw.startsWith("+") && !digits.startsWith("420")) return;
+    // Without the prefill, up to nine digits starting with 420 or 421 are either a Czech number or
+    // an unfinished dialling code, and a leading 0 is Slovak. The next digits decide.
+    if (!raw.startsWith("+") && /^(?:0|42?$|42[01]\d{0,6}$)/.test(digits)) return;
     const national = digits.startsWith("420") ? digits.slice(3) : digits;
     if (national.length > 9) return;
     const grouped = national.replace(/(\d{3})(?=\d)/g, "$1 ");

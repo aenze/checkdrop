@@ -1,13 +1,7 @@
 export type ValidationStatus = "valid" | "correctable" | "risky" | "invalid" | "unknown";
 
 export type RecommendedAction =
-  | "accept"
-  | "normalize"
-  | "suggest"
-  | "warn"
-  | "block"
-  | "defer"
-  | "fail_open";
+  "accept" | "normalize" | "suggest" | "warn" | "block" | "defer" | "fail_open";
 
 export type ValidationPolicy = "assist" | "standard" | "strict" | "custom";
 

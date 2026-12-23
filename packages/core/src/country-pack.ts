@@ -11,12 +11,7 @@ export interface CountryPackManifest {
 }
 
 export type CountryCapability =
-  | "email"
-  | "phone"
-  | "companyId"
-  | "addressNormalization"
-  | "addressSearch"
-  | "vat";
+  "email" | "phone" | "companyId" | "addressNormalization" | "addressSearch" | "vat";
 
 export interface PhoneValidation {
   readonly status: "valid" | "correctable" | "risky" | "invalid";

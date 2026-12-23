@@ -1,11 +1,7 @@
 export type ProviderHealth = "available" | "degraded" | "unavailable" | "not_checked";
 
 export type ProviderLookupState =
-  | "confirmed"
-  | "not_found"
-  | "invalid_input"
-  | "unavailable"
-  | "invalid_response";
+  "confirmed" | "not_found" | "invalid_input" | "unavailable" | "invalid_response";
 
 /**
  * Stable, redacted evidence about one external-source lookup.

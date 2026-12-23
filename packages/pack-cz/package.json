@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@checkdrop/core": "workspace:*",
-    "libphonenumber-js": "1.13.18"
+    "libphonenumber-js": "1.13.19"
   },
   "devDependencies": {
     "typescript": "6.0.3",

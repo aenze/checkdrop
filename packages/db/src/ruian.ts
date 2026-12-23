@@ -31,8 +31,7 @@ export interface RuianAddress {
 }
 
 export type RuianXmlEvent =
-  | { type: "metadata"; metadata: RuianMetadata }
-  | { type: "address"; address: RuianAddress };
+  { type: "metadata"; metadata: RuianMetadata } | { type: "address"; address: RuianAddress };
 
 export interface RuianImportResult {
   datasetVersionId: string;

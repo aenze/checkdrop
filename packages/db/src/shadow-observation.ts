@@ -17,13 +17,7 @@ export type ShadowObservationFilter = "all" | "changed" | "review";
 export type ShadowObservationStatus = "valid" | "correctable" | "risky" | "invalid" | "unknown";
 export type ShadowObservationAssistFilter = "shown_only" | "applied" | "kept" | "undone" | "none";
 export type ShadowObservationAction =
-  | "accept"
-  | "normalize"
-  | "suggest"
-  | "warn"
-  | "block"
-  | "defer"
-  | "fail_open";
+  "accept" | "normalize" | "suggest" | "warn" | "block" | "defer" | "fail_open";
 export type AssistInteractionEvent = "shown" | "applied" | "kept" | "undone";
 export type AssistOutcome = Exclude<AssistInteractionEvent, "shown">;
 

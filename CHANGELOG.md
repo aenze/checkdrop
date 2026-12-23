@@ -3,6 +3,21 @@
 Every release lists what changed for people running Checkdrop and whether it contains database
 migrations. Installations update automatically; migrations run before the new server starts.
 
+## 0.1.15 — 2026-12-23
+
+- **Phone fields with a character limit.** In a field limited to 16–21 characters, where the `+420 `
+  prefill does not fit, a Czech number starting with 420 was read as a dialling code: `420123456`
+  became `+420 123 456` and the order stopped. The same happened to `420777123456` typed into a
+  16-character field. The digits now stay as typed until it is clear what they are.
+- **Slovak numbers written with a 0.** `0905 123 456` behind the prefilled `+420 ` now becomes
+  `+421 905 123 456`. Before, the customer had to type `+421`.
+- **An update never restores a backup by mistake.** When the database did not answer after a failed
+  update, `./checkdrop` could take that for a changed schema and put the backup back, losing the
+  checks recorded since. It now leaves the data alone and says so. An update does not start when the
+  database does not answer at all.
+- **Dependencies** updated to their current patch and minor versions.
+- Migrations: none.
+
 ## 0.1.14 — 2026-12-23
 
 - **Phone and PSČ in a number field.** A shop with `<input type="number">` for the phone could not

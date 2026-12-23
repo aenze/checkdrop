@@ -410,6 +410,9 @@ cmd_update() {
   backup_file="$(cmd_backup | tail -n 1)" && [ -s "$backup_file" ] \
     || fail backup_failed "The backup before the update failed. Nothing was changed; the update will be tried again."
   migrations_before="$(migration_count)"
+  # Without this number a failed update could not tell whether the database changed.
+  [[ "$migrations_before" =~ ^[0-9]+$ ]] \
+    || fail database_unavailable "The database did not answer. Nothing was changed; the update will be tried again."
   local work; work="$(mktemp -d)"
   curl -fsSL --max-time 60 -o "$work/compose.yaml" "$RELEASES/download/v$latest/compose.yaml"
   curl -fsSL --max-time 60 -o "$work/checkdrop" "$RELEASES/download/v$latest/checkdrop"
@@ -438,12 +441,16 @@ cmd_update() {
   UPDATE_WORK=""; rm -rf "$work"
   # Migrations only add tables, columns and allowed values (a CI test guards this), so the previous
   # version normally runs on the new schema and keeps everything written since the backup.
-  local migrated=0
-  [ "$(migration_count)" != "$migrations_before" ] && migrated=1
+  local migrated=0 migrations_after
+  migrations_after="$(migration_count)"
+  if [[ ! "$migrations_after" =~ ^[0-9]+$ ]]; then migrated=unknown
+  elif [ "$migrations_after" != "$migrations_before" ]; then migrated=1; fi
   compose up -d --remove-orphans >&2 || true
   if wait_healthy app 240 && [ "$(running_release)" = "$current" ]; then
     if [ "$migrated" = 1 ]; then
       write_update_state "$latest" rolled_back "$current" "$latest" "Health check failed after update; returned to $current on the database schema of $latest. No data was restored."
+    elif [ "$migrated" = unknown ]; then
+      write_update_state "$latest" rolled_back "$current" "$latest" "Health check failed after update; returned to $current. The database did not answer, so it is unknown whether $latest changed its schema. No data was restored."
     else
       write_update_state "$latest" rolled_back "$current" "$latest" "Health check failed after update; returned to $current."
     fi
@@ -460,6 +467,11 @@ cmd_update() {
       write_update_state "$latest" rolled_back "$current" "$latest" "Health check failed after update and $current did not start on the new database schema; the database was restored from the backup made before the update. Changes since that backup were lost."
       fail rolled_back "Update to $latest failed and was rolled back to $current with the database from before the update. Logs: ./checkdrop logs app"
     fi
+  fi
+  # An unanswered question about the schema is no reason to throw data away: a person decides.
+  if [ "$migrated" = unknown ]; then
+    write_update_state "$latest" failed "$current" "$latest" "Update failed, $current did not start and the database did not answer. No data was restored."
+    fail database_unavailable "Update failed and the database does not answer, so its data was left as it is. Check it first: ./checkdrop logs postgres. The backup from before the update is $backup_file."
   fi
   write_update_state "$latest" failed "$current" "$latest" "Update and rollback both failed."
   fail update_failed "Update failed and the previous version did not start. Restore the newest file in backups/ with ./checkdrop restore."

@@ -176,6 +176,9 @@ describe.each(variants)(
       ["00421905123456", "+421905123456"],
       ["421905123456", "+421905123456"],
       ["+49 30 901820", "+49 30 901820"],
+      ["0905123456", "+421 905 123 456"],
+      ["0905 123 456", "+421 905 123 456"],
+      ["0905/123 456", "+421 905 123 456"],
     ];
     it.each(["tel", "text"])("never repeats the dialling code in a %s field", async (type) => {
       for (const how of ["type", "paste"] as const)
@@ -245,6 +248,59 @@ describe.each(variants)(
         expect(f.input("#phone").value).toBe("+420 777 123 456");
       },
     );
+
+    // Such a field shows no prefill, so the number comes without anything in front of it.
+    it.each(["16", "17", "20", "21"])(
+      "reads every way to write a phone in a field limited to %s characters",
+      async (limit) => {
+        const markup = `<input id="phone" type="tel" maxlength="${limit}">${country}`;
+        for (const [number, expected] of [
+          ["777123456", "+420 777 123 456"],
+          ["420777123456", "+420 777 123 456"],
+          ["+420777123456", "+420 777 123 456"],
+          ["00420777123456", "+420 777 123 456"],
+          ["420123456", "420123456"],
+          ["420 123 456", "420 123 456"],
+          ["421905123456", "421905123456"],
+          ["412345678", "+420 412 345 678"],
+          ["+421905123456", "+421905123456"],
+          ["0905123456", "+421 905 123 456"],
+          ["0905 123 456", "+421 905 123 456"],
+          ["+4930901820", "+4930901820"],
+        ] as const)
+          for (const how of ["type", "paste"] as const) {
+            const f = await fixture(source, markup, phone({ require_valid_phone: true }));
+            f.focus("#phone");
+            expect(f.input("#phone").value).toBe("");
+            // The browser cuts what does not fit; jsdom does not, so the test does.
+            f.window.document.addEventListener(
+              "input",
+              () => {
+                const control = f.input("#phone");
+                if (control.value.length > Number(limit))
+                  control.value = control.value.slice(0, Number(limit));
+              },
+              true,
+            );
+            f[how]("#phone", number);
+            expect(f.input("#phone").value, `${how} ${number}`).toBe(expected);
+            f.leave("#phone");
+            expect(f.submit().defaultPrevented, `${how} ${number}`).toBe(false);
+          }
+      },
+    );
+
+    it("does not read a Slovak number out of an e-mail address", async () => {
+      const f = await fixture(
+        source,
+        `<input id="phone" type="tel">${country}`,
+        phone({ require_valid_phone: true }),
+      );
+      f.paste("#phone", "0905123456@example.com");
+      expect(f.input("#phone").value).toContain("0905123456@example.com");
+      f.leave("#phone");
+      expect(f.submit().defaultPrevented).toBe(true);
+    });
 
     it("fills the PSČ of a picked address into a number field and undoes it", async () => {
       const f = await fixture(

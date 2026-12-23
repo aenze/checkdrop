@@ -16,17 +16,17 @@
     "@checkdrop/core": "workspace:*",
     "@checkdrop/db": "workspace:*",
     "@checkdrop/pack-cz": "workspace:*",
-    "@hono/node-server": "2.1.11",
+    "@hono/node-server": "2.1.13",
     "hono": "4.13.27",
-    "jose": "^6.3.0",
+    "jose": "^6.3.1",
     "parse5": "8.1.1"
   },
   "devDependencies": {
     "@types/jsdom": "^30.0.0",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "esbuild": "0.28.2",
-    "jsdom": "^31.0.1",
-    "tsx": "4.23.15",
+    "jsdom": "^31.3.0",
+    "tsx": "4.23.16",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   },

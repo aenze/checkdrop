@@ -14,7 +14,9 @@ function setup() {
     pretendToBeVisual: true,
   });
   const w = dom.window;
-  Object.assign(w, { AbortSignal, AbortController, fetch: vi.fn() });
+  // The visitor asks for less motion: the example then waits filled in and does not play by itself.
+  const matchMedia = () => ({ matches: true });
+  Object.assign(w, { AbortSignal, AbortController, matchMedia, fetch: vi.fn() });
   w.eval(script);
   const field = (id: string) => w.document.getElementById(id) as HTMLInputElement;
   const click = (id: string) => (w.document.getElementById(id) as HTMLElement).click();
