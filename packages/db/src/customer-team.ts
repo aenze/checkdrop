@@ -1,7 +1,8 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { Pool, type PoolClient } from "pg";
+import type { PoolClient } from "pg";
 import type { CustomerRole, VerifiedCustomerIdentity } from "./customer-access.js";
 import { interactivePoolOptions } from "./interactive-pool.js";
+import { createPool } from "./pool.js";
 
 export class CustomerTeamError extends Error {
   constructor(
@@ -20,7 +21,7 @@ function hash(token: string) {
 }
 
 export function createCustomerTeamStore(connectionString: string) {
-  const pool = new Pool({ ...interactivePoolOptions, connectionString, max: 3 });
+  const pool = createPool({ ...interactivePoolOptions, connectionString, max: 3 });
   async function transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
     const client = await pool.connect();
     try {

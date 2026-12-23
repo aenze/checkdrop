@@ -1,5 +1,6 @@
-import { Pool } from "pg";
+import type { Pool } from "pg";
 import { interactivePoolOptions } from "./interactive-pool.js";
+import { createPool } from "./pool.js";
 import {
   createShadowObservationCipher,
   type ShadowObservationCipher,
@@ -242,7 +243,7 @@ export function createPostgresShadowObservationStore(
   connectionString: string,
   encryptionKey?: string | null,
 ): ShadowObservationStore {
-  const pool = new Pool({ ...interactivePoolOptions, connectionString, max: 6 });
+  const pool = createPool({ ...interactivePoolOptions, connectionString, max: 6 });
   const cipher = createShadowObservationCipher(encryptionKey);
   const searchIndex = createShadowObservationSearchIndex(encryptionKey);
 

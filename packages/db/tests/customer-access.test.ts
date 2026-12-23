@@ -6,6 +6,7 @@ vi.mock("pg", () => ({
   Pool: class {
     query = database.query;
     end = database.end;
+    on = () => this;
   },
 }));
 

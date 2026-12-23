@@ -99,7 +99,7 @@ function checkdropEmbedRuntime(
     body: unknown,
     init: RequestInit = {},
   ) {
-    return send(
+    const answer = send(
       kind,
       `${apiBase}${path}?site=${encodeURIComponent(site)}&form=${encodeURIComponent(formId)}&session=${encodeURIComponent(checkoutSessionId)}`,
       {
@@ -112,6 +112,19 @@ function checkdropEmbedRuntime(
         ...init,
       },
     );
+    // The shop paused Checkdrop or this form while the page was open: its rules must not go on.
+    void answer.then(
+      (response) => {
+        if (response.status === 403) recheckConfig();
+      },
+      () => {},
+    );
+    return answer;
+  }
+  function recheckConfig() {
+    if (Date.now() - configRecheckedAt < 10_000) return;
+    configRecheckedAt = Date.now();
+    void loadConfig(loadedPath, true);
   }
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const active = new Map<string, AbortController>();
@@ -121,6 +134,9 @@ function checkdropEmbedRuntime(
   // recorded, but their answer is neither shown nor remembered as done.
   const resetRequests = new WeakSet<AbortController>();
   const composingControls = new WeakSet<ValueControl>();
+  // Fields ever seen as a password. They stay excluded after a "show password" button turns them
+  // into text fields.
+  const passwordControls = new WeakSet<Element>();
   // Offers shown before any request. Their interaction events wait for the server's request_id for
   // the same value and suggestion; unconfirmed events are dropped, never sent without an ID.
   type AssistEvent = "shown" | "applied" | "kept";
@@ -153,6 +169,9 @@ function checkdropEmbedRuntime(
   const checkdropBlockedEvents = new WeakSet<Event>();
   let disposeObservation: (() => void) | null = null;
   let loadedPath = pagePath();
+  // The configuration in use, to tell an unchanged answer from a new one.
+  let activeConfig: string | null = null;
+  let configRecheckedAt = 0;
   const checkoutSessionId = loadCheckoutSessionId(site);
 
   void loadConfig(loadedPath);
@@ -183,15 +202,21 @@ function checkdropEmbedRuntime(
     }, 1_000);
   }
 
-  async function loadConfig(path: string) {
+  async function loadConfig(path: string, recheck = false) {
     // Per tab, site and page: a config younger than 10 minutes activates at once from storage and
     // is refreshed in the background; only a changed answer restarts the observation.
     const storageKey = `checkdrop:config:${apiBase}|${site}|${path}`;
-    let applied: string | null = null;
+    let applied = recheck ? activeConfig : null;
     try {
       const stored = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
       const age = Date.now() - stored?.at;
-      if (age >= 0 && age < 600_000 && stored.config && typeof stored.config === "object") {
+      if (
+        !recheck &&
+        age >= 0 &&
+        age < 600_000 &&
+        stored.config &&
+        typeof stored.config === "object"
+      ) {
         applied = JSON.stringify(stored.config);
         applyConfig(path, stored.config);
       }
@@ -220,7 +245,7 @@ function checkdropEmbedRuntime(
           } catch {
             /* Storage may be unavailable. */
           }
-          if (applied !== null && path === pagePath()) disposeCurrentObservation();
+          if (path === pagePath()) disposeCurrentObservation();
         }
         return;
       }
@@ -277,6 +302,7 @@ function checkdropEmbedRuntime(
     disposeCurrentObservation();
     if (fields.length === 0) return;
     disposeObservation = observe(fields);
+    activeConfig = JSON.stringify(config);
     document.dispatchEvent(
       new CustomEvent("checkdrop:ready", {
         detail: {
@@ -362,6 +388,9 @@ function checkdropEmbedRuntime(
   }
 
   function observe(fields: readonly ConfiguredField[]): () => void {
+    // Remembers the passwords already on the page before a button can reveal them.
+    for (const control of document.querySelectorAll('input[type="password"]'))
+      asValueControl(control);
     const disposeCheckoutTracking = observeCheckoutTracking(fields);
     const nameErrors = new Map<ValueControl, string | null>();
     const visibleControl = (control: ValueControl) =>
@@ -655,9 +684,10 @@ function checkdropEmbedRuntime(
           field.validation_mode === "suggest" &&
           safeMatchesWithin(control, field.selector, field.root_selector),
       );
-      if (!phoneField) return;
+      if (!phoneField || !holdsPhoneText(control)) return;
       preparePhoneControl(control, preparedPhoneControls);
-      if (control instanceof HTMLInputElement) {
+      // In a short field the browser would cut a whole number pasted behind the prefill.
+      if (control instanceof HTMLInputElement && !limitedTo(control, 22)) {
         setControlValueSilently(control, texts.phonePrefill);
         control.setSelectionRange(control.value.length, control.value.length);
       }
@@ -686,9 +716,10 @@ function checkdropEmbedRuntime(
         (composingControls.has(control) || (event as InputEvent).isComposing === true)
       )
         return;
-      handleControlEvent(control, event.type);
+      const inserted = String((event as InputEvent).inputType ?? "").startsWith("insert");
+      handleControlEvent(control, event.type, inserted);
     };
-    const handleControlEvent = (control: ValueControl, eventType: string) => {
+    const handleControlEvent = (control: ValueControl, eventType: string, inserted = false) => {
       const trigger = eventType === "input" ? "input" : "blur";
       if (trigger === "blur") touchedNameControls.add(control);
       if (addressMutationControls.has(control)) return;
@@ -744,7 +775,7 @@ function checkdropEmbedRuntime(
         }
         if (field.canonical_field === "phone" && field.validation_mode === "suggest" && matches) {
           preparePhoneControl(control, preparedPhoneControls);
-          if (trigger === "input") formatCzechPhoneControl(control);
+          if (trigger === "input") formatCzechPhoneControl(control, inserted);
           else if (isCzechPhonePrefixOnly(control.value)) setControlValueSilently(control, "");
         }
         if (
@@ -2174,7 +2205,9 @@ function checkdropEmbedRuntime(
       const applied =
         mapped.canonical_field === "country"
           ? countryControlValue(mappedControl, candidate.value)
-          : candidate.value;
+          : mapped.canonical_field === "postal_code"
+            ? postalCodeFor(mappedControl, candidate.value)
+            : candidate.value;
       if (!applied || mappedControl.value === applied) continue;
       changes.push({
         control: mappedControl,
@@ -2255,6 +2288,11 @@ function checkdropEmbedRuntime(
     prompt.append(icon, copy, undo);
     insertAssistElement(control, prompt);
     assistPrompts.set(control, prompt);
+  }
+
+  // "120 00" does not fit a number field either; there the PSČ goes in without the space.
+  function postalCodeFor(control: ValueControl, postalCode: string) {
+    return control.type === "number" ? postalCode.replace(/\s/g, "") : postalCode;
   }
 
   function countryControlValue(control: ValueControl, country: string) {
@@ -2414,7 +2452,7 @@ function checkdropEmbedRuntime(
                 {
                   control: postalCodeControl,
                   original: postalCodeControl.value,
-                  applied: suggestion.postalCode,
+                  applied: postalCodeFor(postalCodeControl, suggestion.postalCode),
                 },
               ]
             : []),
@@ -2546,7 +2584,8 @@ function checkdropEmbedRuntime(
     clearAssistPrompt(control);
     if (!control.isConnected || control.value !== original) return;
     liveFormattedPhones.delete(control);
-    if (control.value !== normalized) setNativeControlValue(control, normalized);
+    if (control.value !== normalized && holdsPhoneText(control))
+      setNativeControlValue(control, normalized);
   }
 
   function trackAssistInteraction(
@@ -2586,7 +2625,7 @@ function checkdropEmbedRuntime(
     control: ValueControl,
     prepared: Map<ValueControl, { inputMode: string | null; placeholder: string | null }>,
   ) {
-    if (prepared.has(control)) return;
+    if (prepared.has(control) || !holdsPhoneText(control)) return;
     prepared.set(control, {
       inputMode: control.getAttribute("inputmode"),
       placeholder: control.getAttribute("placeholder"),
@@ -2595,16 +2634,56 @@ function checkdropEmbedRuntime(
     control.setAttribute("placeholder", texts.phonePlaceholder);
   }
 
-  function formatCzechPhoneControl(control: ValueControl) {
-    if (!(control instanceof HTMLInputElement)) return;
-    const raw = control.value.trim();
-    if (!raw) return;
+  // A number field (<input type="number">) cannot hold "+420 777 123 456": the browser drops such
+  // a value and the field ends up empty. A field limited to nine characters, or to digits by its
+  // pattern, refuses it too. There the customer's digits stay exactly as typed.
+  function holdsPhoneText(control: ValueControl) {
+    if (!(control instanceof HTMLInputElement)) return true;
+    const example = "+420 777 123 456";
+    if (!["text", "tel", "search"].includes(control.type) || limitedTo(control, example.length))
+      return false;
+    if (!control.pattern) return true;
+    // The browser itself decides whether the shop's pattern accepts the format.
+    const probe = document.createElement("input");
+    probe.pattern = control.pattern;
+    probe.value = example;
+    return !probe.validity.patternMismatch;
+  }
+
+  function limitedTo(control: HTMLInputElement, length: number) {
+    return control.maxLength >= 0 && control.maxLength < length;
+  }
+
+  // Customers paste or type their whole number behind the "+420 " the field already shows. Their
+  // own dialling code then replaces it: "+420 +421 905 123 456" is "+421 905 123 456".
+  function withoutRepeatedPhonePrefix(value: string) {
+    const own = /^\+420[^\d+]*(?:\+|00)/.exec(value);
+    if (own) {
+      const number = value.slice(own[0].length).replace(/\p{Cf}/gu, "");
+      return `+${number.replace(/^(\d+)\)/, "$1").trim()}`;
+    }
+    // The same without the plus. No Czech number has twelve digits.
+    const digits = value.startsWith("+") ? value.replace(/\D/g, "") : "";
+    return /^42042[01]\d{9}$/.test(digits) ? `+${digits.slice(3)}` : value;
+  }
+
+  function formatCzechPhoneControl(control: ValueControl, inserted: boolean) {
+    if (!(control instanceof HTMLInputElement) || !holdsPhoneText(control)) return;
+    const typed = control.value.trim();
+    if (!typed) return;
+    const raw = withoutRepeatedPhonePrefix(typed);
+    if (raw !== typed) {
+      setControlValueSilently(control, raw);
+      control.setSelectionRange(raw.length, raw.length);
+    }
     if (isCzechPhonePrefixOnly(raw)) {
-      setControlValueSilently(control, "");
+      // Deleting into the prefill empties the field. A customer who starts with their own "+"
+      // keeps it; leaving the field clears an unfinished one.
+      if (!inserted) setControlValueSilently(control, "");
       return;
     }
     const digits = raw.replace(/\D/g, "");
-    if (raw.startsWith("+") && digits.length >= 3 && !digits.startsWith("420")) return;
+    if (raw.startsWith("+") && !digits.startsWith("420")) return;
     const national = digits.startsWith("420") ? digits.slice(3) : digits;
     if (national.length > 9) return;
     const grouped = national.replace(/(\d{3})(?=\d)/g, "$1 ");
@@ -2768,7 +2847,13 @@ function checkdropEmbedRuntime(
           : HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
     if (!setter) return false;
+    const previous = control.value;
     setter.call(control, value);
+    // The browser empties a field whose type cannot hold the value; the customer's own value stays.
+    if (value && !control.value && control instanceof HTMLInputElement) {
+      setter.call(control, previous);
+      return false;
+    }
     return true;
   }
 
@@ -3144,8 +3229,13 @@ function checkdropEmbedRuntime(
     selectedOptions?: HTMLCollectionOf<HTMLOptionElement>;
   };
 
+  // The only way to a field's value. A shop may rebuild its form so that a password gets the
+  // selector of a mapped field; such a field is treated as if it were not on the page.
   function asValueControl(value: EventTarget | null): ValueControl | null {
-    return value instanceof Element && "value" in value ? (value as ValueControl) : null;
+    if (!(value instanceof Element) || !("value" in value)) return null;
+    const control = value as ValueControl;
+    if (control.type === "password") passwordControls.add(control);
+    return passwordControls.has(control) ? null : control;
   }
 
   function firstControl(selector: string, rootSelector = "body"): ValueControl | null {
@@ -3202,6 +3292,7 @@ function checkdropEmbedRuntime(
   function disposeCurrentObservation() {
     disposeObservation?.();
     disposeObservation = null;
+    activeConfig = null;
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
     for (const controller of active.values()) controller.abort();

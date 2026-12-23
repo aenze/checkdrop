@@ -47,14 +47,26 @@ administration; the script tag does not change.
 
 The public site key cannot reach administration routes or arbitrary API paths. Billing and
 shipping are separate groups: RÚIAN fills only the chosen address group, ARES only company and
-billing fields. Passwords, newsletter choices and consent checkboxes are ignored.
+billing fields. Newsletter choices and consent checkboxes are ignored. A password field is never read,
+even when a page change moves it under the selector of a mapped field.
+
+A phone or PSČ in `<input type="number">` keeps the digits exactly as typed: such a field cannot
+hold `+` or spaces, so the script checks the value and leaves its format alone. The same applies to a
+field whose `maxlength` or `pattern` does not accept `+420 777 123 456`. `type="tel"` without such
+limits is the better choice: in a number field the browser drops the `+` of a foreign number.
+
+Pausing a website applies to new pages at once. A checkout that is already open drops its rules with
+its next request to Checkdrop.
 
 ## Monitor
 
 The monitor in the administration shows time, website, form profile, field, the typed value and the
 suggestion, result, evidence and server latency. Full values are encrypted at rest and deleted after
-90 days. Request bodies are never stored. Address autocomplete is an explicit choice and does not
-create a monitor row.
+90 days. The readable preview next to them keeps only the first letters of names, companies, streets
+and towns. Request bodies are never stored.
+
+Address suggestions appear in the monitor only after the customer picks one. Queries nobody picked,
+including those without a match, are not stored.
 
 ## Rollout
 

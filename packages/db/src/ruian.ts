@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { normalizeCzechAddressSearch } from "@checkdrop/pack-cz";
-import { Pool, type PoolClient } from "pg";
+import type { PoolClient } from "pg";
 import { SaxesParser } from "saxes";
+import { createPool } from "./pool.js";
 
 export interface RuianMetadata {
   vfrVersion: string;
@@ -223,7 +224,7 @@ export async function* parseRuianAddressXml(
 export async function importRuianAddresses(
   options: ImportRuianOptions,
 ): Promise<RuianImportResult> {
-  const pool = new Pool({ connectionString: options.connectionString });
+  const pool = createPool({ connectionString: options.connectionString });
   const client = await pool.connect();
   const checksum = createHash("sha256");
   const batch: RuianAddress[] = [];
@@ -337,7 +338,7 @@ export async function importRuianAddresses(
 export async function getActiveRuianDataset(
   connectionString: string,
 ): Promise<ActiveRuianDataset | null> {
-  const pool = new Pool({ connectionString });
+  const pool = createPool({ connectionString });
   try {
     const result = await pool.query<{
       id: string;
@@ -369,7 +370,7 @@ export async function pruneArchivedRuianDatasets(
   connectionString: string,
   archivedBefore: Date,
 ): Promise<PrunedRuianDatasets> {
-  const pool = new Pool({ connectionString });
+  const pool = createPool({ connectionString });
   const client = await pool.connect();
   try {
     await client.query("BEGIN");

@@ -345,8 +345,12 @@ describe("runtime integration cache", () => {
     });
     expect(paused.status).toBe(200);
     expect(integration.calls.setState).toHaveBeenCalledTimes(1);
-    expect((await config(app)).status).toBe(403);
-    expect((await validateName(app)).status).toBe(403);
+    // The shop's own page may read the refusal, so an open checkout drops the old rules at once.
+    for (const refused of [await config(app), await validateName(app)]) {
+      expect(refused.status).toBe(403);
+      expect(refused.headers.get("Access-Control-Allow-Origin")).toBe(ORIGIN);
+      expect(refused.headers.get("Vary")).toBe("Origin");
+    }
     expect(integration.calls.getRuntimeIntegrationById).toHaveBeenCalledTimes(2);
   });
 

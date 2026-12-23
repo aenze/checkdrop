@@ -17,6 +17,7 @@ import {
   type PilotStore,
   type RuntimeIntegration,
   type RuntimeIntegrationConfig,
+  type SaveShadowObservationInput,
   type ShadowObservationAction,
   type ShadowObservationOperation,
   type ShadowObservationStatus,
@@ -237,6 +238,22 @@ interface ClientMetadata {
   readonly writesPaused?: boolean;
 }
 
+/**
+ * What a customer types into the address search waits here, in memory only, and reaches the monitor
+ * once the customer picks an address. A query without a pick is never stored.
+ */
+type PendingAddressQueries = BoundedMap<string, PendingAddressQuery>;
+interface PendingAddressQuery {
+  readonly observation: SaveShadowObservationInput;
+  readonly waitsUntil: number;
+  shownAt: Date | null;
+}
+const PENDING_ADDRESS_QUERY_MS = 30 * 60_000;
+
+function pendingAddressKey(apiKeyId: string, requestId: string): string {
+  return `${apiKeyId}:${requestId.toLowerCase()}`;
+}
+
 interface ValidationEnvelope {
   readonly id: string;
   readonly object: "validation_result";
@@ -362,6 +379,7 @@ export function createApp(dependencies: AppDependencies = {}) {
   // Companies seen in ARES answers, used for IČO prefix suggestions without another request. Kept
   // per project: one shop must not see which companies the customers of another shop looked up.
   const knownCompanies = new BoundedMap<string, AresCompany>(5_000);
+  const pendingAddressQueries: PendingAddressQueries = new BoundedMap(5_000);
   const knownCompanyKey = (apiKey: PilotApiKeyRecord, ico: string) =>
     `${apiKey.projectRef.length}:${apiKey.projectRef}:${ico}`;
   const pilotStore = resolvePilotStore(dependencies);
@@ -975,7 +993,32 @@ export function createApp(dependencies: AppDependencies = {}) {
     }
     if (authenticated.trustedClientMetadata?.writesPaused)
       return context.body(null, 204, { "Cache-Control": "no-store" });
+    const pendingKey = pendingAddressKey(authenticated.apiKey.id, body.request_id);
+    let pending = pendingAddressQueries.get(pendingKey);
+    if (pending && pending.waitsUntil <= now().getTime()) {
+      pendingAddressQueries.delete(pendingKey);
+      pending = undefined;
+    }
     try {
+      if (pending) {
+        if (body.event !== "applied") {
+          // Nothing is stored yet, so there is nothing to update either.
+          if (body.event === "shown") pending.shownAt ??= now();
+          else pendingAddressQueries.delete(pendingKey);
+          return context.body(null, 204, { "Cache-Control": "no-store" });
+        }
+        await shadowObservationStore.save(pending.observation);
+        pendingAddressQueries.delete(pendingKey);
+        if (pending.shownAt) {
+          await shadowObservationStore.recordAssistInteraction({
+            projectRef: authenticated.apiKey.projectRef,
+            apiKeyId: authenticated.apiKey.id,
+            requestId: body.request_id,
+            event: "shown",
+            occurredAt: pending.shownAt,
+          });
+        }
+      }
       await shadowObservationStore.recordAssistInteraction({
         projectRef: authenticated.apiKey.projectRef,
         apiKeyId: authenticated.apiKey.id,
@@ -1601,6 +1644,7 @@ export function createApp(dependencies: AppDependencies = {}) {
         durationMs,
         now,
         randomId,
+        pendingAddressQueries,
       ),
     ]);
     if (usageFailure) return usageFailure;
@@ -2245,7 +2289,7 @@ async function authenticateEmbedRequest(
     );
   }
   const origin = context.req.header("Origin")?.trim() ?? "";
-  if (integration?.state !== "shadow" || !origin) return embedForbidden(context);
+  if (!integration || !origin) return embedForbidden(context);
 
   let configuredOrigin: string;
   try {
@@ -2254,6 +2298,11 @@ async function authenticateEmbedRequest(
     return embedForbidden(context);
   }
   if (origin !== configuredOrigin) return embedForbidden(context);
+  // The origin is verified from here on, so the script can read every answer: a 403 tells it that
+  // the shop paused Checkdrop and its rules must stop, a 429 carries Retry-After.
+  context.header("Access-Control-Allow-Origin", origin);
+  context.header("Vary", "Origin");
+  if (integration.state !== "shadow") return embedForbidden(context);
   const requestedFormId = context.req.query("form")?.trim() ?? null;
   const selectedForm = requestedFormId
     ? (integration.forms.find(
@@ -2283,9 +2332,6 @@ async function authenticateEmbedRequest(
     return problem(context, 400, "Invalid request", "Checkout session identifier is not valid.");
   }
 
-  // The origin is verified, so even a 429 carries CORS headers and the script can read Retry-After.
-  context.header("Access-Control-Allow-Origin", origin);
-  context.header("Vary", "Origin");
   // Preflights are free; each shopper's session and network address has its own budget under a
   // site-wide ceiling.
   if (context.req.method !== "OPTIONS") {
@@ -2420,6 +2466,7 @@ async function recordShadowPreview(
   durationMs: number,
   now: () => Date,
   randomId: () => string,
+  pendingQueries?: PendingAddressQueries,
 ): Promise<void> {
   if (clientMetadata.observationMode !== "preview") return;
   if (clientMetadata.writesPaused) {
@@ -2438,31 +2485,41 @@ async function recordShadowPreview(
       : result.status === "valid"
         ? result.normalized
         : null;
+  const observation: SaveShadowObservationInput = {
+    id: randomId(),
+    requestId: context.get("requestId"),
+    projectRef: apiKey.projectRef,
+    apiKeyId: apiKey.id,
+    operation,
+    idempotencyKeyHash,
+    clientName,
+    formId: clientMetadata.formId ?? null,
+    checkoutSessionRef: clientMetadata.checkoutSessionRef ?? null,
+    inputValue: input,
+    proposedValue,
+    inputPreview: previewValue(operation, input),
+    proposedPreview: proposedValue ? previewValue(operation, proposedValue) : null,
+    changed: proposedValue !== null && proposedValue.trim() !== input.trim(),
+    resultClass: result.status as ShadowObservationStatus,
+    action: result.action as ShadowObservationAction,
+    issueCodes: validationIssueCodes(result.issues),
+    evidenceSources: validationEvidenceSources(result.evidence),
+    durationMs,
+    createdAt,
+    expiresAt: new Date(createdAt.getTime() + SHADOW_OBSERVATION_RETENTION_MS),
+  };
+  if (pendingQueries) {
+    pendingQueries.set(pendingAddressKey(apiKey.id, observation.requestId), {
+      observation,
+      waitsUntil: createdAt.getTime() + PENDING_ADDRESS_QUERY_MS,
+      shownAt: null,
+    });
+    context.header("X-Checkdrop-Observation", "pending");
+    return;
+  }
   try {
     const inserted = await measureRequestPhase(context, "observation", () =>
-      store.save({
-        id: randomId(),
-        requestId: context.get("requestId"),
-        projectRef: apiKey.projectRef,
-        apiKeyId: apiKey.id,
-        operation,
-        idempotencyKeyHash,
-        clientName,
-        formId: clientMetadata.formId ?? null,
-        checkoutSessionRef: clientMetadata.checkoutSessionRef ?? null,
-        inputValue: input,
-        proposedValue,
-        inputPreview: previewValue(operation, input),
-        proposedPreview: proposedValue ? previewValue(operation, proposedValue) : null,
-        changed: proposedValue !== null && proposedValue.trim() !== input.trim(),
-        resultClass: result.status as ShadowObservationStatus,
-        action: result.action as ShadowObservationAction,
-        issueCodes: validationIssueCodes(result.issues),
-        evidenceSources: validationEvidenceSources(result.evidence),
-        durationMs,
-        createdAt,
-        expiresAt: new Date(createdAt.getTime() + SHADOW_OBSERVATION_RETENTION_MS),
-      }),
+      store.save(observation),
     );
     context.header("X-Checkdrop-Observation", inserted ? "stored" : "duplicate");
   } catch {
@@ -2688,20 +2745,28 @@ function previewPhone(value: string): string {
   return `${prefix}••• ••• ${ending}`;
 }
 
+/** Also used for a company picked from ARES: a sole trader's company name is the person's name. */
 function previewAddress(value: string): string {
-  return value.trim().replace(/\s+/g, " ").replace(/\d/g, "•").slice(0, 160);
+  return maskWords(value.trim().replace(/\s+/g, " ").replace(/\d/g, "•")).slice(0, 160);
+}
+
+/** Keeps the first letter of each word, so a street, a city or a name cannot be read back. */
+function maskWords(value: string): string {
+  return value.replace(
+    /\p{L}[\p{L}\p{M}'’.-]*/gu,
+    (word) => `${String.fromCodePoint(word.codePointAt(0) ?? 0x2022)}•••`,
+  );
 }
 
 function previewCompanyId(value: string): string {
   const digitCount = (value.match(/\d/g) ?? []).length;
   let seen = 0;
-  return value
-    .trim()
-    .replace(/\d/g, (digit) => {
-      seen += 1;
-      return seen <= Math.max(0, digitCount - 3) ? "•" : digit;
-    })
-    .slice(0, 160);
+  const digitsMasked = value.trim().replace(/\d/g, (digit) => {
+    seen += 1;
+    return seen <= Math.max(0, digitCount - 3) ? "•" : digit;
+  });
+  // A customer may type a name into the IČO field by mistake.
+  return maskWords(digitsMasked).slice(0, 160);
 }
 
 function maskToken(value: string): string {

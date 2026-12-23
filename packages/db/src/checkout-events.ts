@@ -1,5 +1,5 @@
-import { Pool } from "pg";
 import { interactivePoolOptions } from "./interactive-pool.js";
+import { createPool } from "./pool.js";
 
 export interface CheckoutEvent {
   projectRef: string;
@@ -26,7 +26,7 @@ export interface CheckoutEventStore {
 }
 
 export function createPostgresCheckoutEventStore(connectionString: string): CheckoutEventStore {
-  const pool = new Pool({ connectionString, ...interactivePoolOptions, max: 2 });
+  const pool = createPool({ connectionString, ...interactivePoolOptions, max: 2 });
   return {
     async record(e) {
       await pool.query(

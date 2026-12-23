@@ -1,5 +1,5 @@
-import { Pool } from "pg";
 import { interactivePoolOptions } from "./interactive-pool.js";
+import { createPool } from "./pool.js";
 
 export interface AdminUser {
   readonly id: string;
@@ -33,7 +33,7 @@ export interface AdminAccountStore {
 }
 
 export function createAdminAccountStore(connectionString: string): AdminAccountStore {
-  const pool = new Pool({ ...interactivePoolOptions, connectionString, max: 3 });
+  const pool = createPool({ ...interactivePoolOptions, connectionString, max: 3 });
   return {
     async hasUsers() {
       const result = await pool.query("SELECT EXISTS (SELECT 1 FROM app.admin_users) AS present");

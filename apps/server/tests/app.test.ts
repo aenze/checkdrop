@@ -544,8 +544,8 @@ describe("M1 internal API", () => {
       operation: "address.validate",
       inputValue: "Karlovo náměstí 19, Praha 2, 12000",
       proposedValue: "Karlovo náměstí 19/13, Nové Město, 120 00 Praha 2",
-      inputPreview: "Karlovo náměstí ••, Praha •, •••••",
-      proposedPreview: "Karlovo náměstí ••/••, Nové Město, ••• •• Praha •",
+      inputPreview: "K••• n••• ••, P••• •, •••••",
+      proposedPreview: "K••• n••• ••/••, N••• M•••, ••• •• P••• •",
       changed: true,
       issueCodes: ["address.ruian_normalized"],
       evidenceSources: ["ruian"],
@@ -663,7 +663,7 @@ describe("M1 internal API", () => {
     });
   });
 
-  it("offers no Czech address for a Slovak PSČ or town and records the country mismatch", async () => {
+  it("offers no Czech address for a Slovak PSČ or town and stores nothing without a pick", async () => {
     const searched: string[] = [];
     const observations = memoryShadowObservationStore();
     const app = createApp({
@@ -699,11 +699,7 @@ describe("M1 internal API", () => {
       });
     }
     expect(searched).toEqual([]);
-    expect(observations.observations[0]).toMatchObject({
-      resultClass: "risky",
-      action: "warn",
-      issueCodes: ["address.autocomplete_no_match", "address.country_mismatch"],
-    });
+    expect(observations.observations).toEqual([]);
 
     const czech = await request({
       query: "Bratislavská 12 Břeclav 690 02",
@@ -715,7 +711,7 @@ describe("M1 internal API", () => {
     expect(searched).toEqual(["Bratislavská 12 Břeclav 690 02"]);
   });
 
-  it("stores the RÚIAN proposal and records the address the customer selected", async () => {
+  it("stores an address query only after the customer picked an address", async () => {
     const store = memoryStore(activeKey);
     const observations = memoryShadowObservationStore();
     const searched: string[] = [];
@@ -774,31 +770,111 @@ describe("M1 internal API", () => {
       integrationMode: "shadow",
     });
     expect(JSON.stringify(store.events)).not.toContain("Karlovo náměstí 19");
+    expect(response.headers.get("X-Checkdrop-Observation")).toBe("pending");
+    const interact = (body: object) =>
+      app.request("/v1/assist/interactions", {
+        method: "POST",
+        headers: { "content-type": "application/json", "X-Checkdrop-Key": rawKey },
+        body: JSON.stringify({ request_id: result.request_id, ...body }),
+      });
+    expect((await interact({ event: "shown" })).status).toBe(204);
+    // Shown but not picked: neither the query nor the interaction reaches the database.
+    expect(observations.observations).toEqual([]);
+    expect(observations.interactions).toEqual([]);
+
+    const selectedAddress = "Karlovo náměstí 20, Nové Město, 120 00 Praha 2";
+    const interaction = await interact({ event: "applied", proposed_value: selectedAddress });
+    expect(interaction.status).toBe(204);
+    expect(observations.observations).toHaveLength(1);
     expect(observations.observations[0]).toMatchObject({
       operation: "address.validate",
       inputValue: "Karlovo náměstí 19",
+      inputPreview: "K••• n••• ••",
       proposedValue: "Karlovo náměstí 19/13, Nové Město, 120 00 Praha 2",
       resultClass: "correctable",
       action: "suggest",
       issueCodes: ["address.autocomplete_suggestion"],
       evidenceSources: ["ruian"],
     });
+    expect(observations.interactions).toMatchObject([
+      { event: "shown" },
+      {
+        event: "applied",
+        proposedValue: selectedAddress,
+        proposedPreview: "K••• n••• ••, N••• M•••, ••• •• P••• •",
+      },
+    ]);
+    // Taking the address back is recorded with the stored row.
+    expect((await interact({ event: "undone" })).status).toBe(204);
+    expect(observations.interactions.at(-1)).toMatchObject({ event: "undone" });
+    expect(observations.observations).toHaveLength(1);
+  });
 
-    const selectedAddress = "Karlovo náměstí 20, Nové Město, 120 00 Praha 2";
-    const interaction = await app.request("/v1/assist/interactions", {
+  it("forgets an unpicked address query after half an hour", async () => {
+    const observations = memoryShadowObservationStore();
+    let time = Date.parse("2026-12-23T09:00:00.000Z");
+    const app = createApp({
+      pilotStore: memoryStore(activeKey),
+      shadowObservationStore: observations,
+      addressSearcher: matchedAddressSearcher([]),
+      now: () => new Date(time),
+    });
+    const response = await app.request("/v1/addresses/autocomplete", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "X-Checkdrop-Key": rawKey,
+        "X-Checkdrop-Mode": "shadow",
+        "X-Checkdrop-Client": "eshop-checkout/1.0",
+        "X-Checkdrop-Observe": "preview",
+      },
+      body: JSON.stringify({ query: "Testovací 19", country: "CZ", limit: 6 }),
+    });
+    const { request_id } = (await response.json()) as { request_id: string };
+    time += 30 * 60_000;
+    const late = await app.request("/v1/assist/interactions", {
+      method: "POST",
+      headers: { "content-type": "application/json", "X-Checkdrop-Key": rawKey },
+      body: JSON.stringify({ request_id, event: "applied", proposed_value: "Testovací 19, Praha" }),
+    });
+    expect(late.status).toBe(204);
+    expect(observations.observations).toEqual([]);
+  });
+
+  it("masks the name of a sole trader and a name typed into the IČO field", async () => {
+    const observations = memoryShadowObservationStore();
+    const app = createApp({
+      pilotStore: memoryStore(activeKey),
+      shadowObservationStore: observations,
+      lookupAres: async () => {
+        throw new Error("offline");
+      },
+    });
+    const response = await app.request("/v1/company-ids/validate", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "X-Checkdrop-Key": rawKey,
+        "X-Checkdrop-Mode": "shadow",
+        "X-Checkdrop-Client": "eshop-checkout/1.0",
+        "X-Checkdrop-Observe": "preview",
+      },
+      body: JSON.stringify({ company_id: "Žofie Zkušební 27082440", country: "CZ" }),
+    });
+    const { request_id } = (await response.json()) as { request_id: string };
+    expect(observations.observations[0]?.inputPreview).toBe("Ž••• Z••• •••••440");
+    await app.request("/v1/assist/interactions", {
       method: "POST",
       headers: { "content-type": "application/json", "X-Checkdrop-Key": rawKey },
       body: JSON.stringify({
-        request_id: result.request_id,
+        request_id,
         event: "applied",
-        proposed_value: selectedAddress,
+        proposed_value: "Ing. Žofie Zkušební-Testová",
       }),
     });
-    expect(interaction.status).toBe(204);
     expect(observations.interactions[0]).toMatchObject({
-      event: "applied",
-      proposedValue: selectedAddress,
-      proposedPreview: "Karlovo náměstí ••, Nové Město, ••• •• Praha •",
+      proposedValue: "Ing. Žofie Zkušební-Testová",
+      proposedPreview: "I••• Ž••• Z•••",
     });
   });
 
@@ -951,7 +1027,7 @@ describe("M1 internal API", () => {
     expect(observations.observations[0]).toMatchObject({
       operation: "address.validate",
       inputValue: "Dunajská 1, Bratislava, Slovensko, 81101",
-      inputPreview: "Dunajská •, Bratislava, Slovensko, •••••",
+      inputPreview: "D••• •, B•••, S•••, •••••",
       proposedValue: null,
       proposedPreview: null,
       changed: false,

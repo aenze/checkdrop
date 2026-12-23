@@ -1,5 +1,5 @@
-import { Pool } from "pg";
 import { interactivePoolOptions } from "./interactive-pool.js";
+import { createPool } from "./pool.js";
 
 export interface PilotApiKeyRecord {
   readonly id: string;
@@ -50,7 +50,7 @@ interface ApiKeyRow {
 }
 
 export function createPostgresPilotStore(connectionString: string): PilotStore {
-  const pool = new Pool({ ...interactivePoolOptions, connectionString });
+  const pool = createPool({ ...interactivePoolOptions, connectionString });
 
   return {
     async findApiKeyByPrefix(prefix) {

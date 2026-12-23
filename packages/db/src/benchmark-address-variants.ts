@@ -8,8 +8,8 @@
 import { writeFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { normalizeCzechAddressSearch } from "@checkdrop/pack-cz";
-import { Pool } from "pg";
 import { type AddressSearchOptions, searchCzechAddresses } from "./address-search.js";
+import { createPool } from "./pool.js";
 
 type Strategy = NonNullable<AddressSearchOptions["strategy"]>;
 const strategies: readonly Strategy[] = ["trigram", "street-prefix-first"];
@@ -35,7 +35,7 @@ const connectionString = process.env.CHECKDROP_DATABASE_URL;
 if (!connectionString) throw new Error("CHECKDROP_DATABASE_URL is required.");
 const outPath = process.argv[2];
 const iterations = Number(process.env.CHECKDROP_BENCHMARK_ITERATIONS ?? 3);
-const pool = new Pool({ connectionString, max: 2 });
+const pool = createPool({ connectionString, max: 2 });
 
 const compound = (row: SampleRow) =>
   row.orientation_number ? `${row.house_number}/${row.orientation_number}` : row.house_number;

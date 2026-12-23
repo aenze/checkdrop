@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { Pool, type PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { interactivePoolOptions } from "./interactive-pool.js";
 import type { CreatePilotApiKeyInput } from "./pilot.js";
+import { createPool } from "./pool.js";
 
 export type IntegrationEnvironment = "test" | "live";
 export type IntegrationState = "draft" | "scanned" | "configured" | "shadow" | "paused";
@@ -359,7 +360,7 @@ interface IntegrationConfigVersionRow {
 }
 
 export function createPostgresIntegrationStore(connectionString: string): IntegrationStore {
-  const pool = new Pool({ ...interactivePoolOptions, connectionString });
+  const pool = createPool({ ...interactivePoolOptions, connectionString });
 
   return {
     async listIntegrations(projectRef) {

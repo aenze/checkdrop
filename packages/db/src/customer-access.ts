@@ -1,5 +1,5 @@
-import { Pool } from "pg";
 import { interactivePoolOptions } from "./interactive-pool.js";
+import { createPool } from "./pool.js";
 
 export type CustomerRole = "owner" | "admin" | "viewer";
 export type CustomerPermission = "read" | "configure" | "manage_members";
@@ -19,7 +19,7 @@ export interface VerifiedCustomerIdentity {
 
 /** Foundation, not an authentication mechanism. Never trust an identity from request JSON. */
 export function createCustomerAccessStore(connectionString: string) {
-  const pool = new Pool({ ...interactivePoolOptions, connectionString, max: 3 });
+  const pool = createPool({ ...interactivePoolOptions, connectionString, max: 3 });
   return {
     async authorize(
       identity: VerifiedCustomerIdentity,

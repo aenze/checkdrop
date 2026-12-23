@@ -1,4 +1,4 @@
-import { Pool } from "pg";
+import { createPool } from "./pool.js";
 import { pruneUsageAndCheckoutEvents } from "./retention.js";
 import { createPostgresShadowObservationStore } from "./shadow-observation.js";
 
@@ -10,7 +10,7 @@ if (!connectionString) {
 // Value-free cleanup: deletes by time only, in batches, and never reads stored values.
 const now = new Date();
 const observations = createPostgresShadowObservationStore(connectionString);
-const pool = new Pool({ connectionString, max: 1 });
+const pool = createPool({ connectionString, max: 1 });
 
 try {
   const deleted = await observations.deleteExpired(now);

@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { Pool } from "pg";
+import { createPool } from "./pool.js";
 
 const connectionString = process.env.CHECKDROP_DATABASE_URL;
 if (!connectionString) {
@@ -9,7 +9,7 @@ if (!connectionString) {
 
 const migrationsUrl = new URL("../migrations/", import.meta.url);
 const migrationDirectory = fileURLToPath(migrationsUrl);
-const pool = new Pool({ connectionString });
+const pool = createPool({ connectionString });
 
 try {
   await pool.query(`

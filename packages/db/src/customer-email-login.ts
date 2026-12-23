@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { Pool } from "pg";
+import type { Pool } from "pg";
 import { interactivePoolOptions } from "./interactive-pool.js";
+import { createPool } from "./pool.js";
 
 export const CUSTOMER_EMAIL_ISSUER = "urn:checkdrop:email-login";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -8,7 +9,7 @@ const secret = () => randomBytes(32).toString("base64url");
 const validSecret = (value: string) => /^[A-Za-z0-9_-]{43}$/.test(value);
 
 export function createCustomerEmailLoginStore(connectionString: string) {
-  const pool = new Pool({ ...interactivePoolOptions, connectionString, max: 3 });
+  const pool = createPool({ ...interactivePoolOptions, connectionString, max: 3 });
   async function eligible(client: Pick<Pool, "query">, email: string) {
     const result = await client.query(
       `SELECT 1 FROM app.customer_email_identities e JOIN app.account_users u ON u.id=e.user_id JOIN app.organization_memberships m ON m.user_id=u.id JOIN app.organizations o ON o.id=m.organization_id WHERE e.email=$1 AND u.state='active' AND m.state='active' AND o.state='active'

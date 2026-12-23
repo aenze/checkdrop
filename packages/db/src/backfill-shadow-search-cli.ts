@@ -1,4 +1,4 @@
-import { Pool } from "pg";
+import { createPool } from "./pool.js";
 import { createShadowObservationCipher } from "./shadow-observation-crypto.js";
 import { createShadowObservationSearchIndex } from "./shadow-observation-search.js";
 
@@ -11,7 +11,7 @@ const cipher = createShadowObservationCipher(encryptionKey);
 const searchIndex = createShadowObservationSearchIndex(encryptionKey);
 if (!cipher || !searchIndex) throw new Error("Shadow search encryption is not configured.");
 
-const pool = new Pool({ connectionString, max: 2 });
+const pool = createPool({ connectionString, max: 2 });
 let indexed = 0;
 let unavailable = 0;
 

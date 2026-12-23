@@ -1,8 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { performance } from "node:perf_hooks";
-import { Pool } from "pg";
+import type { Pool } from "pg";
 import { searchCzechAddresses } from "./address-search.js";
+import { createPool } from "./pool.js";
 
 interface BenchmarkCase {
   input: string;
@@ -17,7 +18,7 @@ if (!connectionString) {
 const root = process.env.INIT_CWD ?? process.cwd();
 const fixturePath = resolve(root, "fixtures/address-search-cases.json");
 const fixtureCases = JSON.parse(await readFile(fixturePath, "utf8")) as BenchmarkCase[];
-const pool = new Pool({ connectionString });
+const pool = createPool({ connectionString });
 
 try {
   const datasetResult = await pool.query<{

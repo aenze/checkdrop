@@ -5,12 +5,13 @@ import {
   parseCzechStreetNumber,
   parseCzechVillageNumber,
 } from "@checkdrop/pack-cz";
-import { Pool, type PoolConfig, type QueryResultRow } from "pg";
+import type { PoolConfig, QueryResultRow } from "pg";
 import {
   type CachedAddressSearchOptions,
   createCachedAddressSearch,
 } from "./address-search-cache.js";
 import { interactivePoolOptions } from "./interactive-pool.js";
+import { createPool } from "./pool.js";
 
 export interface AddressSuggestion {
   id: string;
@@ -131,7 +132,7 @@ export async function suggestCzechAddresses(
   input: string,
   options: AddressSearchOptions = {},
 ): Promise<AddressSearchResult> {
-  const pool = new Pool({ ...interactivePoolOptions, connectionString });
+  const pool = createPool({ ...interactivePoolOptions, connectionString });
   try {
     return await searchCzechAddresses(pool, input, options);
   } finally {
@@ -187,7 +188,7 @@ export function createPostgresAddressSearcher(
   connectionString: string,
   options: PostgresAddressSearcherOptions = {},
 ): AddressSearcher {
-  const pool = new Pool(addressSearchPoolOptions(connectionString, options.statementTimeoutMs));
+  const pool = createPool(addressSearchPoolOptions(connectionString, options.statementTimeoutMs));
   const fallbackTimeoutMs = options.fallbackTimeoutMs ?? ADDRESS_SEARCH_FALLBACK_TIMEOUT_MS;
   const cities = createCitySuffixIndex(pool, options.cache?.now);
   const runFallback: AddressSearchContext["runFallback"] = (text, values) =>

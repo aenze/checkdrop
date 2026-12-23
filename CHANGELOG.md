@@ -3,6 +3,28 @@
 Every release lists what changed for people running Checkdrop and whether it contains database
 migrations. Installations update automatically; migrations run before the new server starts.
 
+## 0.1.14 — 2026-12-23
+
+- **Phone and PSČ in a number field.** A shop with `<input type="number">` for the phone could not
+  take an order: the script formatted the number with a space, which the browser refuses, and emptied
+  the field on every key. The digits now stay as typed, and picking an address fills a numeric PSČ.
+- **A number with its own dialling code.** The phone field shows `+420 ` ready. A customer who pasted
+  or typed the whole number behind it ended up with `+420 +420 777 123 456`, and a foreign number
+  could not be entered at all. The customer's own code (`+`, `00`, or `420`/`421` without the plus)
+  now replaces the ready one.
+- **Short and digits-only phone fields.** In a field limited to fewer characters than
+  `+420 777 123 456`, or whose `pattern` refuses it, the digits stay as typed.
+- **Passwords are never read.** A page change could move a password field under the selector of a
+  mapped field, for example a name, and the script sent its value for checking.
+- **Pausing works on open pages.** A checkout that was already open kept the old rules and could still
+  stop the order. The first refused request now removes them.
+- **A database restart no longer ends the server.** Lost connections are logged as
+  `database_connection_lost` and replaced; checks fail open in the meantime.
+- **Monitor privacy.** Previews keep only the first letters of a company name, street and town. Before,
+  the name of a sole trader and the street stayed readable. Address queries are stored only after the
+  customer picks a suggestion, so the monitor shows fewer address rows.
+- Migrations: none. Rows stored earlier keep their previews until they expire after 90 days.
+
 ## 0.1.13 — 2026-12-23
 
 - **Address search with a typo in the city.** A city one typo away from exactly one Czech

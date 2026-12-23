@@ -1,5 +1,5 @@
-import { Pool } from "pg";
 import { interactivePoolOptions } from "./interactive-pool.js";
+import { createPool } from "./pool.js";
 
 export interface InstanceJobState {
   readonly name: string;
@@ -25,7 +25,7 @@ export interface InstanceStatusStore {
 }
 
 export function createInstanceStatusStore(connectionString: string): InstanceStatusStore {
-  const pool = new Pool({ ...interactivePoolOptions, connectionString, max: 2 });
+  const pool = createPool({ ...interactivePoolOptions, connectionString, max: 2 });
   return {
     async activeAddressData() {
       const result = await pool.query<{ version: string; effective_at: Date; row_count: number }>(
