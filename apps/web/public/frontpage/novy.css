@@ -1194,7 +1194,8 @@ h2 {
 .inquiry-note a,
 .inquiry-status a,
 .inquiry-consent a,
-.cta small a {
+.cta small a,
+.way :is(p, .way-list li) a {
   color: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;

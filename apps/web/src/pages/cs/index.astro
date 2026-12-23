@@ -47,7 +47,7 @@ const iconGithub = `<svg viewBox="0 0 16 16" width="18" height="18" fill="curren
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="/frontpage/favicon.svg">
 <link rel="apple-touch-icon" href="/frontpage/apple-touch-icon.png">
-<link rel="stylesheet" href="/frontpage/novy.css?v=20261222-1">
+<link rel="stylesheet" href="/frontpage/novy.css?v=20261222-2">
 <SiteAnalytics />
 </head>
 <body>
@@ -231,11 +231,12 @@ const iconGithub = `<svg viewBox="0 0 16 16" width="18" height="18" fill="curren
       <article class="way">
         <span class="pill pill-muted">Open source</span>
         <h3>Provozujete si to sami.</h3>
-        <p>Celý Checkdrop je open source. Spustíte ho na vlastním serveru, zdarma. Až nebudete chtít, převezmeme to my.</p>
+        <p>Pro bezplatný provoz potřebujete vlastní linuxový server s Dockerem. Pokud ho nemáte, <a href="#poptavka">pošlete nám poptávku</a> a Checkdrop poběží u nás.</p>
         <ul class="way-list">
           <li><Fragment set:html={iconCheck} />Dáte svému AI agentovi jeden odkaz. Na vašem serveru vše nainstaluje a ověří sám.</li>
           <li><Fragment set:html={iconCheck} />Sám se aktualizuje. Když něco selže, vrátí předchozí verzi.</li>
           <li><Fragment set:html={iconCheck} />Administrace česky i anglicky.</li>
+          <li><Fragment set:html={iconCheck} /><span>Pro vlastní HTML formuláře stačí jeden řádek skriptu, pro WordPress máme <a href={`${GITHUB_URL}/tree/main/integrations/wordpress`}>plugin</a> v pilotní verzi.</span></li>
         </ul>
         <span class="price">Zdarma<small>otevřený kód</small></span>
         <div class="way-actions">
@@ -259,7 +260,7 @@ const iconGithub = `<svg viewBox="0 0 16 16" width="18" height="18" fill="curren
 
 <footer class="foot">
   <div class="wrap">
-    <span>© 2026 ECOZZ s.r.o., Kladno · IČO 28371003 · projekt Aenze</span>
+    <span>© 2026 Aenze s.r.o., Kladno · IČO 28534395</span>
     <nav aria-label="Patička"><a class="foot-login" href="https://app.checkdrop.dev/integrations">Přihlášení klientů</a><a href="/kontakt/">Kontakt</a><a href="https://status.checkdrop.dev/">Stav služby</a><a href="/podminky/">Podmínky</a><a href="/soukromi/">Ochrana údajů</a><a href="/zpracovani/">Zpracování dat</a><a href="/" hreflang="en">English</a></nav>
   </div>
 </footer>

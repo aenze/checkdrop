@@ -2,7 +2,7 @@ import { normalizeCzechAddressSearch } from "@checkdrop/pack-cz";
 import type { AddressSearchOptions, AddressSearchResult } from "./address-search.js";
 
 /** Bump when ranking or candidate rules change, so cached suggestions are never reused. */
-export const ADDRESS_SEARCH_RULES_VERSION = "address-v4";
+export const ADDRESS_SEARCH_RULES_VERSION = "address-v5";
 
 export interface CachedAddressSearchOptions {
   readonly now?: () => number;

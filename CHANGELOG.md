@@ -3,6 +3,16 @@
 Every release lists what changed for people running Checkdrop and whether it contains database
 migrations. Installations update automatically; migrations run before the new server starts.
 
+## 0.1.13 — 2026-12-23
+
+- **Address search with a typo in the city.** A city one typo away from exactly one Czech
+  municipality ("teplsice" for Teplice) is searched as that municipality. Before, the search went
+  through every address in the country, ran into its time limit and answered `unavailable`, as if
+  the service were down.
+- **Security updates.** Hono 4.13.27 in the server; `domutils` 4.1.2 in the website build only.
+- Aenze s.r.o. now operates Checkdrop. The website and MIT copyright notices reflect the change.
+- Migrations: none.
+
 ## 0.1.12 — 2026-12-11
 
 - **Company suggestions stay within one project.** Suggestions while typing an IČO came from one

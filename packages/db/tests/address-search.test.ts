@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createCitySuffixIndex,
   extractCzechPostalCode,
+  isOneTypoApart,
   queryWithStatementTimeout,
   searchCzechAddresses,
   splitStreetQuery,
@@ -197,6 +198,57 @@ describe("Czech address autocomplete ranking", () => {
     ]);
   });
 
+  describe("a typo in the separate city field", () => {
+    const components = { street_line: "hlavni nadrazi", city: "teplsice", postal_code: "" };
+    function setup(similar: string | null) {
+      const calls: Array<{ text: string; values: unknown[] }> = [];
+      const cancelled = Object.assign(new Error("statement timeout"), { code: "57014" });
+      const runFallback = vi.fn(async () => {
+        throw cancelled;
+      });
+      const resolveSimilarCity = vi.fn(async () => similar);
+      return {
+        calls,
+        cancelled,
+        runFallback,
+        resolveSimilarCity,
+        search: (options = {}) =>
+          searchCzechAddresses(
+            {
+              async query(text: string, values: unknown[] = []) {
+                calls.push({ text, values });
+                return { rows: [] };
+              },
+            },
+            "hlavni nadrazi teplsice",
+            options,
+            { resolveCitySuffix: async () => null, resolveSimilarCity, runFallback },
+          ),
+      };
+    }
+
+    it("searches the only similar municipality and answers no match, not unavailable", async () => {
+      const { search, calls, runFallback, resolveSimilarCity } = setup("teplice");
+      const result = await search({ components });
+      expect(resolveSimilarCity).toHaveBeenCalledWith("teplsice");
+      expect(calls[0]?.text).toContain("address.search_city = $2");
+      expect(calls[0]?.values.slice(1, 3)).toEqual(["teplice", "hlavni nadrazi"]);
+      expect(runFallback).not.toHaveBeenCalled();
+      expect(result.advice).toEqual({ code: "address.no_match" });
+    });
+
+    it("keeps the fallback when no single municipality is similar", async () => {
+      const { search, cancelled } = setup(null);
+      await expect(search({ components })).rejects.toBe(cancelled);
+    });
+
+    it("does not guess a city in a query without separate fields", async () => {
+      const { search, cancelled, resolveSimilarCity } = setup("teplice");
+      await expect(search()).rejects.toBe(cancelled);
+      expect(resolveSimilarCity).not.toHaveBeenCalled();
+    });
+  });
+
   it("runs only the whole-address fallback through the context's limited runner", async () => {
     const plain: string[] = [];
     const limited: Array<{ text: string; values: unknown[] }> = [];
@@ -298,6 +350,31 @@ describe("in-memory municipality index", () => {
     await index.resolve("v2", ["praha"]);
     expect(calls).toHaveLength(2);
     expect(index.datasetId).toBe("v2");
+  });
+
+  it("finds the only municipality one typo away and never picks between two", async () => {
+    const { queryable } = cityQueryable(["teplice", "praha", "lhotka", "lhotky", "decin"]);
+    const index = createCitySuffixIndex(queryable);
+    expect(await index.resolveSimilar("v1", "teplsice")).toBeNull();
+    await index.resolve("v1", ["teplsice"]);
+    expect(await index.resolveSimilar("v1", "teplsice")).toBe("teplice");
+    expect(await index.resolveSimilar("v1", "tepilce")).toBe("teplice");
+    expect(await index.resolveSimilar("v1", "lhotk")).toBeNull();
+    expect(await index.resolveSimilar("v1", "prah")).toBeNull();
+    expect(await index.resolveSimilar("v2", "teplsice")).toBeNull();
+  });
+
+  it.each([
+    ["teplsice", "teplice", true],
+    ["teplce", "teplice", true],
+    ["tepluxe", "teplice", false],
+    ["teplica", "teplice", true],
+    ["tpelice", "teplice", true],
+    ["teplice", "teplice", false],
+    ["te", "teplice", false],
+  ])("compares %s with %s", (left, right, expected) => {
+    expect(isOneTypoApart(left, right)).toBe(expected);
+    expect(isOneTypoApart(right, left)).toBe(expected);
   });
 
   it("falls back to the per-request query while the list cannot be loaded", async () => {

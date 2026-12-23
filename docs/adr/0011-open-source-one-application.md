@@ -34,3 +34,8 @@ licence.
 ## Consequences
 
 - Public issues, security reports and releases need a maintained process (SECURITY.md).
+
+## Addendum — 22 December 2026
+
+The owner decided on 21 December 2026 that Aenze s.r.o. (Czech company ID 28534395) takes over as
+Checkdrop’s operator. The MIT copyright notices now name Aenze s.r.o. and Checkdrop contributors.

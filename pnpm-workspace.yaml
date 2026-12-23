@@ -17,6 +17,9 @@ auditConfig:
 # which runs on developer machines. Remove once @hey-api/shared requires cross-spawn >=7.1.1.
 # GHSA-52cp-r559-cp3m, GHSA-5p4m-2wfm-xmqj, GHSA-2883-xcg3-v3hh: js-yaml <4.3.2 can be made to use
 # quadratic CPU. Same generator only; a fresh resolution picked 4.2.0 although 4.3.2 satisfies it.
+# GHSA-42h4-gpjh-8xhf and related: domutils <=4.0.2 can use excessive CPU on nested documents. It
+# reaches only the Astro build of apps/web (svgo). Remove once css-select requires domutils >=4.1.
 overrides:
+  domutils: 4.1.2
   cross-spawn: ^7.1.2
   js-yaml: ^4.3.2

@@ -47,7 +47,7 @@ const iconGithub = `<svg viewBox="0 0 16 16" width="18" height="18" fill="curren
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="/frontpage/favicon.svg">
 <link rel="apple-touch-icon" href="/frontpage/apple-touch-icon.png">
-<link rel="stylesheet" href="/frontpage/novy.css?v=20261222-1">
+<link rel="stylesheet" href="/frontpage/novy.css?v=20261222-2">
 <SiteAnalytics />
 </head>
 <body>
@@ -232,11 +232,12 @@ const iconGithub = `<svg viewBox="0 0 16 16" width="18" height="18" fill="curren
       <article class="way">
         <span class="pill pill-muted">Open source</span>
         <h3>Run it yourself.</h3>
-        <p>All of Checkdrop is open source. Run it on your own server, free. When you'd rather not, we take it over.</p>
+        <p>To run Checkdrop for free, you need your own Linux server with Docker. If you don’t have one, <a href="#contact">send us an inquiry</a> and we’ll host Checkdrop for you.</p>
         <ul class="way-list">
           <li><Fragment set:html={iconCheck} />Give your AI agent one link. It installs and checks everything on your server.</li>
           <li><Fragment set:html={iconCheck} />Updates itself. If anything fails, it rolls back.</li>
           <li><Fragment set:html={iconCheck} />Admin in English and Czech.</li>
+          <li><Fragment set:html={iconCheck} /><span>Custom HTML forms need just one line of script. For WordPress, use our pilot <a href={`${GITHUB_URL}/tree/main/integrations/wordpress`}>plugin</a>.</span></li>
         </ul>
         <span class="price">Free<small>open source</small></span>
         <div class="way-actions">
@@ -260,7 +261,7 @@ const iconGithub = `<svg viewBox="0 0 16 16" width="18" height="18" fill="curren
 
 <footer class="foot">
   <div class="wrap">
-    <span>© 2026 ECOZZ s.r.o., Kladno, Czech Republic · Company ID 28371003 · an Aenze project</span>
+    <span>© 2026 Aenze s.r.o., Kladno, Czech Republic · Company ID 28534395</span>
     <nav aria-label="Footer"><a class="foot-login" href="https://app.checkdrop.dev/integrations">Client login</a><a href="https://status.checkdrop.dev/en/">Service status</a><a href="/cs/" hreflang="cs">Česky</a><span class="foot-cs"><span>In Czech:</span><a href="/kontakt/" hreflang="cs">Contact</a><a href="/podminky/" hreflang="cs">Terms</a><a href="/soukromi/" hreflang="cs">Privacy</a><a href="/zpracovani/" hreflang="cs">Data processing</a></span></nav>
   </div>
 </footer>

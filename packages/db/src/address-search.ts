@@ -88,6 +88,8 @@ interface Queryable {
 export interface AddressSearchContext {
   /** Resolves the longest typed suffix that is a municipality, without a per-keystroke query. */
   readonly resolveCitySuffix?: (suffixes: readonly string[]) => Promise<string | null>;
+  /** Resolves a mistyped city field to the only municipality one typo away, or null. */
+  readonly resolveSimilarCity?: (city: string) => Promise<string | null>;
   /** Runs the whole-address trigram fallback under its own, shorter statement timeout. */
   readonly runFallback?: <R extends QueryResultRow>(
     text: string,
@@ -157,6 +159,9 @@ export const ADDRESS_SEARCH_FALLBACK_TIMEOUT_MS = 700;
  */
 export const ADDRESS_SEARCH_MIN_UNANCHORED_LENGTH = 5;
 
+/** Shorter municipality names are too often one character apart from each other. */
+const SIMILAR_CITY_MIN_LENGTH = 5;
+
 /** After a failed load of the municipality list, the per-request query is used this long. */
 const CITY_INDEX_RETRY_MS = 60_000;
 
@@ -201,7 +206,10 @@ export function createPostgresAddressSearcher(
       searchCzechAddresses(pool, input, searchOptions, {
         runFallback,
         ...(datasetId
-          ? { resolveCitySuffix: (suffixes) => cities.resolve(datasetId, suffixes) }
+          ? {
+              resolveCitySuffix: (suffixes) => cities.resolve(datasetId, suffixes),
+              resolveSimilarCity: (city) => cities.resolveSimilar(datasetId, city),
+            }
           : {}),
       }),
     options.cache,
@@ -313,10 +321,39 @@ export function createCitySuffixIndex(queryable: Queryable, now = () => performa
       // Suffixes come longest first, as the query orders them by length.
       return suffixes.find((suffix) => current.cities.has(suffix)) ?? null;
     },
+    /**
+     * The only municipality one typo away from a typed city ("teplsice" → "teplice"). Several
+     * equally close names, short names and a list that is not loaded give null, never a guess.
+     */
+    async resolveSimilar(datasetId: string, city: string): Promise<string | null> {
+      if (city.length < SIMILAR_CITY_MIN_LENGTH || loaded?.datasetId !== datasetId) return null;
+      let only: string | null = null;
+      for (const candidate of loaded.cities) {
+        if (!isOneTypoApart(city, candidate)) continue;
+        if (only !== null) return null;
+        only = candidate;
+      }
+      return only;
+    },
     get datasetId() {
       return loaded?.datasetId ?? null;
     },
   };
+}
+
+/** One missing, extra or wrong character, or two neighbouring characters swapped. */
+export function isOneTypoApart(left: string, right: string): boolean {
+  if (left === right || Math.abs(left.length - right.length) > 1) return false;
+  let start = 0;
+  while (start < left.length && left[start] === right[start]) start += 1;
+  if (left.length > right.length) return left.slice(start + 1) === right.slice(start);
+  if (left.length < right.length) return left.slice(start) === right.slice(start + 1);
+  return (
+    left.slice(start + 1) === right.slice(start + 1) ||
+    (left[start] === right[start + 1] &&
+      left[start + 1] === right[start] &&
+      left.slice(start + 2) === right.slice(start + 2))
+  );
 }
 
 export async function searchCzechAddresses(
@@ -393,9 +430,19 @@ async function searchCandidates(
       [normalized, `${normalized}%`, candidateLimit],
     );
   } else {
-    const city = await resolveCitySuffix(queryable, normalized, context);
+    let city = await resolveCitySuffix(queryable, normalized, context);
+    let typedCityLength = city?.length ?? 0;
+    if (!city && options.components) {
+      // A typo in the city would otherwise start the whole-address fallback, which is cancelled
+      // on the full RÚIAN and reported as unavailable instead of as no match.
+      const typedCity = normalizeCzechAddressSearch(options.components.city);
+      if (typedCity && (normalized === typedCity || normalized.endsWith(` ${typedCity}`))) {
+        city = (await context.resolveSimilarCity?.(typedCity)) ?? null;
+        typedCityLength = typedCity.length;
+      }
+    }
     if (city) {
-      const streetPrefixes = buildStreetPrefixes(normalized.slice(0, -city.length).trim());
+      const streetPrefixes = buildStreetPrefixes(normalized.slice(0, -typedCityLength).trim());
       if (streetPrefixes.length === 0) {
         result = await queryable.query<CandidateRow>(
           `${selectCandidates}
