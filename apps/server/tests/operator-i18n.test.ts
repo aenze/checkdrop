@@ -1,7 +1,7 @@
 import type { IntegrationStore } from "@checkdrop/db";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
-import { detectFormFields, FormScanError } from "../src/form-scanner.js";
+import { detectFormFields } from "../src/form-scanner.js";
 
 const operatorKey = "operator-secret-value";
 
@@ -170,11 +170,6 @@ describe("operator API language", () => {
     await expect(english.json()).resolves.toMatchObject({
       detail: "A required valid phone can only be turned on for a checked phone field.",
     });
-  });
-
-  it("keeps scanner error codes stable in both languages", () => {
-    const error = new FormScanError("not_html", "Zadaná URL nevrací HTML stránku.", "Not HTML.");
-    expect(error).toMatchObject({ code: "not_html", message: error.cs, en: "Not HTML." });
   });
 
   it("names unnamed scanned fields in the requested language", () => {

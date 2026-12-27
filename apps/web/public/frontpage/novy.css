@@ -1191,6 +1191,9 @@ h2 {
   line-height: 1.5;
   color: var(--dim);
 }
+.cta #inquiry-required {
+  margin: 0 0 16px;
+}
 .inquiry-note a,
 .inquiry-status a,
 .inquiry-consent a,

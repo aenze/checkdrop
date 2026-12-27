@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  # A newer push to a pull request replaces the run; runs on main always finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -33,11 +38,17 @@ jobs:
       # The whole tree, development tools included: a high finding in a build-time tool still runs
       # on developer machines. Document unavoidable ones in pnpm-workspace.yaml auditConfig.
       - run: pnpm audit --audit-level high
+      # Only where the tooling for the public repository exists; it is not part of that repository.
+      - name: Public snapshot check
+        if: hashFiles('scripts/public/snapshot.test.sh') != ''
+        run: bash scripts/public/snapshot.test.sh
       - name: Installation files
         run: |
           bash -n checkdrop install.sh tests/installer/*.sh
           bash tests/installer/backup.sh
           bash tests/installer/rollback.sh
+          bash tests/installer/download.sh
+          bash tests/installer/env.sh
           bash tests/installer/release.sh
           printf 'CHECKDROP_VERSION=0.0.0\nCHECKDROP_POSTGRES_PASSWORD=x\nCHECKDROP_PUBLIC_URL=http://localhost:8080\nCHECKDROP_OPERATOR_TOKEN=x\nCHECKDROP_PILOT_API_KEY=x\nCHECKDROP_EMBED_SIGNING_SECRET=x\nCHECKDROP_OBSERVATION_ENCRYPTION_KEY=x\nCHECKDROP_SITE_ADDRESS=http://localhost\n' > /tmp/ci.env
           docker compose --env-file /tmp/ci.env -f compose.yaml -f compose.build.yaml config --quiet

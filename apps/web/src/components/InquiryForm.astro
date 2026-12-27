@@ -30,6 +30,7 @@ const messages = JSON.stringify(inquiryMessages(lang));
   <!-- The registered office is always Czech; Checkdrop's address check needs the country. -->
   <input type="hidden" id="inquiry-country" name="country" value="CZ">
   <div class="inquiry-trap" aria-hidden="true"><label>Web<input name="website" tabindex="-1" autocomplete="off"></label></div>
+  <p class="inquiry-note" id="inquiry-required">{copy.required}</p>
   <div class="inquiry-grid">
     <div class="field"><label for="inquiry-name">{copy.name}</label><input id="inquiry-name" name="name" autocomplete="name" maxlength="120"></div>
     <div class="field"><label for="inquiry-email">{copy.email}</label><input id="inquiry-email" name="email" type="email" autocomplete="email" maxlength="254" required></div>

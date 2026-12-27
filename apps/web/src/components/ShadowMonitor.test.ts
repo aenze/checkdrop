@@ -59,6 +59,10 @@ describe("shadow integration monitor", () => {
     expect(source).toContain("observation.assist_outcome");
     expect(source).toContain("server_latency_ms");
     expect(source).toContain("Automatická obnova po 30 s");
+    // The state of a checkout changes without a new check: it loads again with every refresh.
+    expect(source).toMatch(
+      /reloadQuietly<CaseCheckout\[\]>\(\{[\s\S]*?\[sessionKey, refreshedAt\],/,
+    );
     expect(source).toContain('label: t("Adresa", "Address")');
     expect(source).toContain('label: "IČO"');
     expect(source).toContain('ruian: "RÚIAN"');

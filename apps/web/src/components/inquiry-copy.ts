@@ -15,6 +15,7 @@ export const inquiryCopy = {
     shop: "Adresa formuláře",
     shopHint: "www.vas-web.cz/poptavka nebo /kosik",
     message: "Co chcete ve formuláři kontrolovat",
+    required: "Stačí e-mail a k němu adresa formuláře nebo pár slov. Ostatní je nepovinné.",
     submit: "Odeslat poptávku",
     sending: "Odesílám…",
     ok: "Děkujeme, poptávka dorazila. Ozveme se do dvou pracovních dnů.",
@@ -48,6 +49,8 @@ export const inquiryCopy = {
     shop: "Form address",
     shopHint: "www.your-site.com/contact or /checkout",
     message: "What should Checkdrop check in your form",
+    required:
+      "An e-mail and either the form address or a few words are enough. The rest is optional.",
     submit: "Send inquiry",
     sending: "Sending…",
     ok: "Thank you, we received your inquiry and will reply within two working days.",

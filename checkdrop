@@ -61,11 +61,25 @@ fail() {
 }
 json_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\n\r'; }
 env_get() { [ -f "$ENV_FILE" ] && grep -E "^$1=" "$ENV_FILE" | tail -n 1 | cut -d= -f2- || true; }
+# .env holds keys that nothing can recreate, so it is only ever replaced by a complete new file:
+# written next to it, read back and compared first. When the disk is full or the write fails, the
+# previous .env stays as it was. Returns 1 instead of relying on set -e, which bash switches off
+# inside `env_set … || true`.
+env_write() {
+  local content="$1" tmp
+  if tmp="$(mktemp "$DIR/.env.XXXXXX")"; then
+    if chmod 600 "$tmp" && printf '%s\n' "$content" > "$tmp" && [ "$(cat "$tmp")" = "$content" ] \
+      && mv "$tmp" "$ENV_FILE"; then return 0; fi
+    rm -f "$tmp"
+  fi
+  printf 'Could not write %s (is the disk full?). The file was left as it was.\n' "$ENV_FILE" >&2
+  return 1
+}
 env_set() {
-  local key="$1" value="$2" tmp
-  tmp="$(mktemp "$DIR/.env.XXXXXX")"
-  { [ -f "$ENV_FILE" ] && grep -vE "^$key=" "$ENV_FILE" || true; printf '%s=%s\n' "$key" "$value"; } > "$tmp"
-  chmod 600 "$tmp"; mv "$tmp" "$ENV_FILE"
+  local key="$1" value="$2" rest=""
+  # grep ends with 1 when no other line is left and with 2 when it could not read the file.
+  if [ -f "$ENV_FILE" ]; then rest="$(grep -vE "^$key=" "$ENV_FILE")" || [ "$?" = 1 ] || return 1; fi
+  env_write "${rest:+$rest$'\n'}$key=$value"
 }
 random_hex() { openssl rand -hex "$1"; }
 random_b64url() { openssl rand "$1" | openssl base64 -A | tr '+/' '-_' | tr -d '='; }
@@ -138,8 +152,7 @@ generate_env() {
   local public_url="$1" site_address="$2" http_bind="$3" https_bind="$4" version="$5" prefix="$6"
   if [ ! -f "$ENV_FILE" ]; then
     # Only this file is private; state/ must stay readable for the server inside its container.
-    ( umask 077
-    {
+    env_write "$(
       echo "# Checkdrop installation settings. Keep this file secret and back it up:"
       echo "# without CHECKDROP_OBSERVATION_ENCRYPTION_KEY stored observations cannot be read."
       echo "CHECKDROP_POSTGRES_PASSWORD=$(random_hex 24)"
@@ -151,8 +164,7 @@ generate_env() {
       echo "CHECKDROP_ADMIN_AUTH=password"
       echo "CHECKDROP_OPERATOR_PROJECT_REF=default"
       echo "CHECKDROP_AUTO_UPDATE=true"
-    } > "$ENV_FILE" )
-    chmod 600 "$ENV_FILE"
+    )"
   fi
   env_set CHECKDROP_PUBLIC_URL "$public_url"
   env_set CHECKDROP_SITE_ADDRESS "$site_address"
@@ -414,14 +426,17 @@ cmd_update() {
   [[ "$migrations_before" =~ ^[0-9]+$ ]] \
     || fail database_unavailable "The database did not answer. Nothing was changed; the update will be tried again."
   local work; work="$(mktemp -d)"
-  curl -fsSL --max-time 60 -o "$work/compose.yaml" "$RELEASES/download/v$latest/compose.yaml"
-  curl -fsSL --max-time 60 -o "$work/checkdrop" "$RELEASES/download/v$latest/checkdrop"
+  # A download that did not arrive, or arrived damaged, says nothing about the version itself. It is
+  # not recorded as failed, so the next automatic update tries again.
+  curl -fsSL --max-time 60 -o "$work/compose.yaml" "$RELEASES/download/v$latest/compose.yaml" \
+    && curl -fsSL --max-time 60 -o "$work/checkdrop" "$RELEASES/download/v$latest/checkdrop" \
+    || { rm -rf "$work"; fail download_failed "Could not download version $latest. Nothing was changed; the update will be tried again."; }
   local expected_compose expected_script
   expected_compose="$(printf '%s' "$manifest" | node_eval 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).files["compose.yaml"]))')"
   expected_script="$(printf '%s' "$manifest" | node_eval 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).files["checkdrop"]))')"
   [ "$(openssl dgst -sha256 -r "$work/compose.yaml" | cut -d' ' -f1)" = "$expected_compose" ] \
     && [ "$(openssl dgst -sha256 -r "$work/checkdrop" | cut -d' ' -f1)" = "$expected_script" ] \
-    || { rm -rf "$work"; write_update_state "$latest" failed "$current" "$latest" "Downloaded files did not match the release checksums."; fail checksum_mismatch "Downloaded files did not match the release checksums."; }
+    || { rm -rf "$work"; fail checksum_mismatch "Downloaded files did not match the release checksums. Nothing was changed; the update will be tried again."; }
 
   cp "$DIR/compose.yaml" "$work/compose.previous.yaml"
   # From here until the new version is confirmed, any interruption puts the previous files back.

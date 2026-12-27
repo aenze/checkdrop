@@ -86,6 +86,21 @@ async function fixture(
       new window.InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" }),
     );
   };
+  // One edit at the caret or over the selection, the way the browser changes the field before the
+  // script sees it: a key, Backspace, Delete, a paste or an autofill of the whole field.
+  const caret = (selector: string, start: number, end = start) =>
+    input(selector).setSelectionRange(start, end);
+  const press = (selector: string, inputType: string, text = "") => {
+    const control = input(selector);
+    let start = control.selectionStart ?? control.value.length;
+    let end = control.selectionEnd ?? start;
+    if (inputType === "insertReplacementText") [start, end] = [0, control.value.length];
+    else if (start === end && inputType === "deleteContentBackward") start = Math.max(0, start - 1);
+    else if (start === end && inputType === "deleteContentForward") end += 1;
+    control.setRangeText(text, start, end, "end");
+    control.dispatchEvent(new window.InputEvent("input", { bubbles: true, inputType }));
+    return [control.value, control.selectionStart];
+  };
   const leave = (selector: string) => {
     input(selector).dispatchEvent(new window.Event("change", { bubbles: true }));
     input(selector).blur();
@@ -101,7 +116,22 @@ async function fixture(
   };
   const settle = (milliseconds = 30) => new Promise((resolve) => setTimeout(resolve, milliseconds));
   const sent = () => fetch.mock.calls.map(([url, init]) => `${url} ${String(init?.body ?? "")}`);
-  return { window, state, fetch, input, focus, type, paste, erase, leave, submit, settle, sent };
+  return {
+    window,
+    state,
+    fetch,
+    input,
+    focus,
+    type,
+    paste,
+    erase,
+    caret,
+    press,
+    leave,
+    submit,
+    settle,
+    sent,
+  };
 }
 
 const country = '<select id="country"><option value="CZ" selected>Česko</option></select>';
@@ -217,6 +247,96 @@ describe.each(variants)(
       expect(f.input("#phone").value).toBe("+");
       f.leave("#phone");
       expect(f.input("#phone").value).toBe("");
+    });
+
+    it("keeps the caret where the customer edits the middle of the number", async () => {
+      const f = await fixture(source, `<input id="phone" type="tel">${country}`, phone());
+      f.type("#phone", "777123456");
+      // The wrong digit goes and the right one comes in its place: +420 777 1|23 456.
+      f.caret("#phone", 10);
+      expect(f.press("#phone", "deleteContentBackward")).toEqual(["+420 777 234 56", 8]);
+      expect(f.press("#phone", "insertText", "9")).toEqual(["+420 777 923 456", 10]);
+      // Backspace takes one digit a press and is not held up by a space: +420 777 |923 456.
+      f.caret("#phone", 9);
+      expect(f.press("#phone", "deleteContentBackward")).toEqual(["+420 777 923 456", 8]);
+      expect(f.press("#phone", "deleteContentBackward")).toEqual(["+420 779 234 56", 7]);
+      // Neither is Delete: +420 779| 234 56.
+      f.caret("#phone", 8);
+      expect(f.press("#phone", "deleteContentForward")).toEqual(["+420 779 234 56", 9]);
+      expect(f.press("#phone", "deleteContentForward")).toEqual(["+420 779 345 6", 9]);
+      // Typing over a selection, here the 779.
+      f.caret("#phone", 5, 8);
+      expect(f.press("#phone", "insertText", "6")).toEqual(["+420 634 56", 6]);
+      // A paste into the middle and at the end.
+      f.caret("#phone", 6);
+      expect(f.press("#phone", "insertFromPaste", "02 1")).toEqual(["+420 602 134 56", 10]);
+      f.caret("#phone", 15);
+      expect(f.press("#phone", "insertFromPaste", "7")).toEqual(["+420 602 134 567", 16]);
+      // The browser filling in a saved number replaces the whole field.
+      expect(f.press("#phone", "insertReplacementText", "777123456")).toEqual([
+        "+420 777 123 456",
+        16,
+      ]);
+    });
+
+    it("keeps the caret when the number gets its dialling code with the edit", async () => {
+      // A number the shop filled in for a customer it knows, with a digit missing.
+      const f = await fixture(
+        source,
+        `<input id="phone" type="tel" value="77712345">${country}`,
+        phone(),
+      );
+      f.caret("#phone", 3);
+      expect(f.press("#phone", "insertText", "6")).toEqual(["+420 777 612 345", 10]);
+    });
+
+    it("never reads a dialling code out of what a deletion leaves", async () => {
+      for (const [key, at] of [
+        ["deleteContentBackward", 6],
+        ["deleteContentForward", 5],
+      ] as const) {
+        const f = await fixture(source, `<input id="phone" type="tel">${country}`, phone());
+        f.type("#phone", "700123456");
+        f.caret("#phone", at);
+        // Before, +420 700 123 456 without its 7 became +123 456.
+        expect(f.press("#phone", key)[0], key).toBe("+420 001 234 56");
+        // The two zeros are still not a code of the customer's own when a digit comes elsewhere.
+        f.caret("#phone", 15);
+        expect(f.press("#phone", "insertText", "9")[0], key).toBe("+420 001 234 569");
+        f.caret("#phone", 5);
+        expect(f.press("#phone", "insertText", "6")[0], key).toBe("+420 6001 234 569");
+        f.caret("#phone", 16, 17);
+        expect(f.press("#phone", "deleteByCut")[0], key).toBe("+420 600 123 456");
+      }
+      // Typed or pasted behind the prefill, the customer's own code still replaces it.
+      const f = await fixture(source, `<input id="phone" type="tel">${country}`, phone());
+      f.type("#phone", "700123456");
+      f.caret("#phone", 6);
+      f.press("#phone", "deleteContentBackward");
+      f.caret("#phone", 5, 15);
+      f.press("#phone", "deleteContentBackward");
+      expect(f.input("#phone").value).toBe("");
+      f.type("#phone", "00421905123456");
+      expect(f.input("#phone").value).toBe("+421905123456");
+    });
+
+    it("reads 0905 123 456 as Slovak only in an order for Czechia or Slovakia", async () => {
+      const select = (value: string, name: string) =>
+        `<select id="country"><option value="${value}" selected>${name}</option></select>`;
+      for (const [markup, fields, expected] of [
+        [select("CZ", "Česko"), phone(), "+421 911 234 567"],
+        [select("SK", "Slovensko"), phone(), "+421 911 234 567"],
+        // A shop without a choice of country delivers only within Czechia.
+        ["", [field("phone", "#phone")], "+421 911 234 567"],
+        // 091 is also a Croatian and a Ukrainian mobile code.
+        [select("HR", "Chorvatsko"), phone(), "0911 234567"],
+        [select("UA", "Ukrajina"), phone(), "0911 234567"],
+      ] as const) {
+        const f = await fixture(source, `<input id="phone" type="tel">${markup}`, [...fields]);
+        f.focus("#phone");
+        f.press("#phone", "insertReplacementText", "0911 234567");
+        expect(f.input("#phone").value, markup).toBe(expected);
+      }
     });
 
     it.each(['maxlength="9"', 'pattern="[0-9]{9}"', 'pattern="\\+?[0-9]{9,12}"'])(

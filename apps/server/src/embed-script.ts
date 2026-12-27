@@ -98,10 +98,11 @@ function checkdropEmbedRuntime(
     formId: string,
     body: unknown,
     init: RequestInit = {},
+    session = checkoutSessionId,
   ) {
     const answer = send(
       kind,
-      `${apiBase}${path}?site=${encodeURIComponent(site)}&form=${encodeURIComponent(formId)}&session=${encodeURIComponent(checkoutSessionId)}`,
+      `${apiBase}${path}?site=${encodeURIComponent(site)}&form=${encodeURIComponent(formId)}&session=${encodeURIComponent(session)}`,
       {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=UTF-8" },
@@ -163,6 +164,8 @@ function checkdropEmbedRuntime(
   const assistPrompts = new Map<ValueControl, HTMLElement>();
   const assistTrackingQueues = new Map<string, Promise<void>>();
   const liveFormattedPhones = new WeakSet<ValueControl>();
+  // Phone fields where deleting left something that reads like a dialling code of the customer's own.
+  const keptPhoneCodes = new WeakSet<ValueControl>();
   const addressMutationControls = new WeakSet<ValueControl>();
   const touchedNameControls = new WeakSet<ValueControl>();
   const acceptedNameValues = new WeakMap<ValueControl, string>();
@@ -172,7 +175,8 @@ function checkdropEmbedRuntime(
   // The configuration in use, to tell an unchanged answer from a new one.
   let activeConfig: string | null = null;
   let configRecheckedAt = 0;
-  const checkoutSessionId = loadCheckoutSessionId(site);
+  // One visit of the checkout. A reported purchase ends it; see scanPurchases.
+  let checkoutSessionId = loadCheckoutSessionId(site);
 
   void loadConfig(loadedPath);
   let pathTimer = startPathTimer();
@@ -716,10 +720,9 @@ function checkdropEmbedRuntime(
         (composingControls.has(control) || (event as InputEvent).isComposing === true)
       )
         return;
-      const inserted = String((event as InputEvent).inputType ?? "").startsWith("insert");
-      handleControlEvent(control, event.type, inserted);
+      handleControlEvent(control, event.type, String((event as InputEvent).inputType ?? ""));
     };
-    const handleControlEvent = (control: ValueControl, eventType: string, inserted = false) => {
+    const handleControlEvent = (control: ValueControl, eventType: string, inputType = "") => {
       const trigger = eventType === "input" ? "input" : "blur";
       if (trigger === "blur") touchedNameControls.add(control);
       if (addressMutationControls.has(control)) return;
@@ -775,7 +778,12 @@ function checkdropEmbedRuntime(
         }
         if (field.canonical_field === "phone" && field.validation_mode === "suggest" && matches) {
           preparePhoneControl(control, preparedPhoneControls);
-          if (trigger === "input") formatCzechPhoneControl(control, inserted);
+          if (trigger === "input")
+            formatCzechPhoneControl(
+              control,
+              inputType,
+              czechOrSlovakForm(formFields, field.context),
+            );
           else if (isCzechPhonePrefixOnly(control.value)) setControlValueSilently(control, "");
         }
         if (
@@ -975,6 +983,7 @@ function checkdropEmbedRuntime(
         declinedVillageStreets.delete(control);
         villageNotes.delete(control);
         liveFormattedPhones.delete(control);
+        keptPhoneCodes.delete(control);
         touchedNameControls.delete(control);
         acceptedNameValues.delete(control);
         foreignWarnings.delete(`${field.form_id}:${field.context}`);
@@ -1055,16 +1064,25 @@ function checkdropEmbedRuntime(
         };
         const attempts = (purchaseAttempts.get(value) ?? 0) + 1;
         purchaseAttempts.set(value, attempts);
-        void post("checkout", "/v1/checkout/events", stored.form, body, {
-          keepalive: true,
-          signal: timeoutSignal(2000),
-        })
+        // The purchase belongs to the visit that started the checkout, also when the thank-you
+        // page is loaded again later.
+        void post(
+          "checkout",
+          "/v1/checkout/events",
+          stored.form,
+          body,
+          { keepalive: true, signal: timeoutSignal(2000) },
+          isUuidV4(stored.session) ? stored.session : checkoutSessionId,
+        )
           .then((response) => {
             if (!response.ok && attempts < 3) seenPurchases.delete(value);
           })
           .catch(() => {
             if (attempts < 3) seenPurchases.delete(value);
           });
+        // Whatever the customer does next in this tab is a new visit; otherwise a second,
+        // unfinished checkout would count as the finished one.
+        if (attempts === 1) checkoutSessionId = loadCheckoutSessionId(site, true);
       }
     } catch {
       /* Never interfere with the shop or marketing dataLayer. */
@@ -1085,7 +1103,12 @@ function checkdropEmbedRuntime(
         try {
           sessionStorage.setItem(
             purchaseStorageKey,
-            JSON.stringify({ form: field.form_id, at: Date.now(), source }),
+            JSON.stringify({
+              form: field.form_id,
+              at: Date.now(),
+              source,
+              session: checkoutSessionId,
+            }),
           );
         } catch {
           /* Storage may be unavailable. */
@@ -2656,7 +2679,7 @@ function checkdropEmbedRuntime(
 
   // Customers paste or type their whole number behind the "+420 " the field already shows. Their
   // own dialling code then replaces it: "+420 +421 905 123 456" is "+421 905 123 456".
-  function withoutRepeatedPhonePrefix(value: string) {
+  function withoutRepeatedPhonePrefix(value: string, slovakTrunk: boolean) {
     const own = /^\+420[^\d+]*(?:\+|00)/.exec(value);
     if (own) {
       const number = value.slice(own[0].length).replace(/\p{Cf}/gu, "");
@@ -2666,20 +2689,47 @@ function checkdropEmbedRuntime(
     // The same without the plus. No Czech number has twelve digits.
     const digits = value.startsWith("+") ? value.replace(/\D/g, "") : "";
     if (/^42042[01]\d{9}$/.test(digits)) return `+${digits.slice(3)}`;
-    // A Slovak mobile the way it is written at home: 0905 123 456. No Czech number starts with a 0.
+    // A Slovak mobile the way it is written at home: 0905 123 456. No Czech number starts with a 0,
+    // but Croatian and Ukrainian ones do, so an order for another country keeps the digits as typed.
+    if (!slovakTrunk) return value;
     const compact = value.replace(/[\s()./-]|\p{Cf}/gu, "");
     const slovak = /^(?:\+420)?0(9\d\d)(\d{3})(\d{3})$/.exec(compact);
     return slovak ? `+421 ${slovak.slice(1).join(" ")}` : value;
   }
 
-  function formatCzechPhoneControl(control: ValueControl, inserted: boolean) {
+  // Formatting changes only the dialling code and the spaces, so the caret goes back in front of
+  // the digits it had behind it. Backspace leaves it right behind a digit and Delete right in front
+  // of one; otherwise the key would stop at every space.
+  function setPhoneCaret(control: HTMLInputElement, digitsBehind: number, forward: boolean) {
+    const value = control.value;
+    let caret = value.length;
+    for (let left = digitsBehind; left > 0 && caret > 0; )
+      if (/\d/.test(value[--caret] ?? "")) left--;
+    if (!forward) while (value[caret - 1] === " ") caret--;
+    control.setSelectionRange(caret, caret);
+  }
+
+  function formatCzechPhoneControl(control: ValueControl, inputType: string, slovakTrunk: boolean) {
     if (!(control instanceof HTMLInputElement) || !holdsPhoneText(control)) return;
     const typed = control.value.trim();
     if (!typed) return;
-    const raw = withoutRepeatedPhonePrefix(typed);
+    const inserted = inputType.startsWith("insert");
+    const deleted = inputType.startsWith("delete");
+    const forward = deleted && inputType.endsWith("Forward");
+    const digitsBehind = control.value
+      .slice(control.selectionStart ?? control.value.length)
+      .replace(/\D/g, "").length;
+    // A dialling code is read from what the customer enters, never from what a deletion leaves:
+    // "+420 700 123 456" without its 7 is not "+123 456". The digits then stay until the customer
+    // has put them right.
+    const own = withoutRepeatedPhonePrefix(typed, slovakTrunk);
+    const kept = own !== typed && (deleted || keptPhoneCodes.has(control));
+    if (kept) keptPhoneCodes.add(control);
+    else keptPhoneCodes.delete(control);
+    const raw = kept ? typed : own;
     if (raw !== typed) {
       setControlValueSilently(control, raw);
-      control.setSelectionRange(raw.length, raw.length);
+      setPhoneCaret(control, digitsBehind, forward);
     }
     if (isCzechPhonePrefixOnly(raw)) {
       // Deleting into the prefill empties the field. A customer who starts with their own "+"
@@ -2698,7 +2748,7 @@ function checkdropEmbedRuntime(
     const formatted = `+420${grouped ? ` ${grouped}` : ""}`;
     if (formatted === control.value) return;
     setControlValueSilently(control, formatted);
-    control.setSelectionRange(formatted.length, formatted.length);
+    setPhoneCaret(control, digitsBehind, forward);
     if (national.length > 0) liveFormattedPhones.add(control);
   }
 
@@ -3150,6 +3200,22 @@ function checkdropEmbedRuntime(
       .some((value) => ["1", "true", "yes", "ano", "on"].includes(value));
   }
 
+  // A form without a choice of country belongs to a shop that delivers only within Czechia.
+  function czechOrSlovakForm(fields: readonly ConfiguredField[], context: string) {
+    const field = findField(fields, "country", context);
+    const control = field ? firstControl(field.selector, field.root_selector) : null;
+    if (!control) return true;
+    const values = controlLookupValues(control);
+    return (
+      isCzechCountry(values) ||
+      values.some((value) =>
+        ["sk", "svk", "slovensko", "slovenska republika", "slovakia"].includes(
+          normalizeLookup(value),
+        ),
+      )
+    );
+  }
+
   function isCzechCountry(values: readonly string[]) {
     return values.some((value) =>
       ["cz", "cze", "cesko", "ceska republika", "czech republic", "czechia"].includes(
@@ -3197,10 +3263,10 @@ function checkdropEmbedRuntime(
     }
   }
 
-  function loadCheckoutSessionId(siteKey: string) {
+  function loadCheckoutSessionId(siteKey: string, fresh = false) {
     const storageKey = `checkdrop:checkout-session:${siteKey}`;
     try {
-      const stored = window.sessionStorage.getItem(storageKey);
+      const stored = fresh ? null : window.sessionStorage.getItem(storageKey);
       if (stored && isUuidV4(stored)) return stored;
       const created = randomUuid();
       window.sessionStorage.setItem(storageKey, created);

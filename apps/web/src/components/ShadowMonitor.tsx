@@ -19,7 +19,7 @@ import { intlLocale, localeHeader, t } from "../i18n";
 import AdminNavigation from "./AdminNavigation";
 import CheckoutOutcomeIcon from "./CheckoutOutcomeIcon";
 import { type CaseCheckout, CaseCheckoutDetail } from "./case-checkout";
-import { startMonitorPolling } from "./monitor-polling";
+import { reloadQuietly, startMonitorPolling } from "./monitor-polling";
 import {
   type AssistOutcomeFilter,
   type CheckoutOutcomeFilter,
@@ -218,35 +218,34 @@ export default function ShadowMonitor() {
   ]
     .sort()
     .join(",");
-  // Polls replace `payload` every 30 s; refetch checkouts only when the visible cases change
-  // (or on a manual refresh) and keep the previous rows meanwhile so the column does not flicker.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: manualRefreshAt explicitly reloads checkouts.
-  useEffect(() => {
-    const controller = new AbortController();
-    setCheckoutError(false);
-    if (!sessionKey) {
-      setCheckouts([]);
-      return () => controller.abort();
-    }
-    const query = new URLSearchParams({
-      from: new Date(Date.now() - 90 * 86400000).toISOString(),
-      include_tests: "1",
-    });
-    for (const ref of sessionKey.split(",")) query.append("session_ref", ref);
-    void fetch(`/checkdrop/v1/operator/checkout-sessions?${query}`, {
-      headers: { ...localeHeader },
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("Checkout unavailable");
-        const body = await response.json();
-        if (!controller.signal.aborted) setCheckouts(body.data);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setCheckoutError(true);
-      });
-    return () => controller.abort();
-  }, [sessionKey, manualRefreshAt]);
+  // A checkout can finish or be left without a new check, so its state is loaded again with every
+  // refresh of the list (each poll and each manual refresh set refreshedAt), not only when the
+  // visible cases change. The previous rows stay meanwhile so the column does not flicker.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshedAt reloads checkouts with every refresh.
+  useEffect(
+    () =>
+      reloadQuietly<CaseCheckout[]>({
+        load: sessionKey
+          ? async (signal) => {
+              const query = new URLSearchParams({
+                from: new Date(Date.now() - 90 * 86400000).toISOString(),
+                include_tests: "1",
+              });
+              for (const ref of sessionKey.split(",")) query.append("session_ref", ref);
+              const response = await fetch(`/checkdrop/v1/operator/checkout-sessions?${query}`, {
+                headers: { ...localeHeader },
+                signal,
+              });
+              if (!response.ok) throw new Error("Checkout unavailable");
+              return (await response.json()).data;
+            }
+          : null,
+        empty: [],
+        receive: setCheckouts,
+        unavailable: setCheckoutError,
+      }),
+    [sessionKey, refreshedAt],
+  );
 
   useEffect(() => {
     const controller = new AbortController();

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { startMonitorPolling } from "./monitor-polling";
+import { reloadQuietly, startMonitorPolling } from "./monitor-polling";
 
 describe("monitor polling lifecycle", () => {
   let page: EventTarget & { hidden: boolean };
@@ -86,5 +86,47 @@ describe("monitor polling lifecycle", () => {
     expect(receive.mock.calls).toEqual([["initial"], ["recovered"]]);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(load).toHaveBeenCalledTimes(4);
+  });
+
+  it("keeps the checkout states on screen while they load again and after a failed load", async () => {
+    const screen = { rows: ["old"], unavailable: false };
+    const reload = (load: ((signal: AbortSignal) => Promise<string[]>) | null) =>
+      reloadQuietly({
+        load,
+        empty: [],
+        receive: (rows) => {
+          screen.rows = rows;
+        },
+        unavailable: (value) => {
+          screen.unavailable = value;
+        },
+      });
+
+    let finish: (rows: string[]) => void = () => {};
+    reload(() => new Promise((resolve) => (finish = resolve)));
+    expect(screen).toEqual({ rows: ["old"], unavailable: false });
+    finish(["purchased"]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen).toEqual({ rows: ["purchased"], unavailable: false });
+
+    reload(async () => Promise.reject(new Error("offline")));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen).toEqual({ rows: ["purchased"], unavailable: true });
+    // The mark of a failed load stays until a load passes, it does not blink with every try.
+    reload(() => new Promise((resolve) => (finish = resolve)));
+    expect(screen.unavailable).toBe(true);
+    finish(["abandoned"]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen).toEqual({ rows: ["abandoned"], unavailable: false });
+
+    // An answer that arrives after the next refresh started is dropped.
+    const stopLate = reload(() => new Promise((resolve) => (finish = resolve)));
+    stopLate();
+    finish(["late"]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen.rows).toEqual(["abandoned"]);
+
+    reload(null);
+    expect(screen).toEqual({ rows: [], unavailable: false });
   });
 });

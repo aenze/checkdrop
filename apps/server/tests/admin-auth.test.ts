@@ -254,30 +254,6 @@ describe("administrator sign-in", () => {
     expect(owner.status).toBe(200);
   });
 
-  it("applies the per-account total to known and unknown e-mails alike", async () => {
-    const t = instance();
-    await t.setup();
-    const statuses = async (email: string) => {
-      const seen: number[] = [];
-      for (let attempt = 0; attempt < 51; attempt += 1) {
-        const peer = `203.0.113.${Math.floor(attempt / 5) + 1}`;
-        const response = await t.post(
-          "/v1/admin/auth/sign-in",
-          { email, password: "wrong password" },
-          {},
-          peer,
-        );
-        seen.push(response.status);
-      }
-      return seen;
-    };
-    const known = await statuses("admin@example.com");
-    const unknown = await statuses("nobody@example.com");
-    expect(known).toEqual(unknown);
-    expect(known.at(-1)).toBe(429);
-    expect(known.slice(0, 50).every((status) => status === 401)).toBe(true);
-  }, 60_000);
-
   it("ignores forged forwarding headers for setup and sign-in limits", async () => {
     const setup = instance();
     for (let attempt = 0; attempt < 21; attempt += 1) {

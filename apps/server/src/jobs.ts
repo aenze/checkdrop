@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import {
   createAdminAccountStore,
   createInstanceStatusStore,
+  type InstanceJobState,
   type InstanceStatusStore,
 } from "@checkdrop/db";
 
@@ -14,6 +15,8 @@ import {
 export interface Job {
   readonly name: string;
   readonly run: () => Promise<string>;
+  /** Tried again an hour after it failed instead of the next night. */
+  readonly retry?: boolean;
 }
 
 export function dbScript(name: string): string {
@@ -92,6 +95,60 @@ export function isDue(now: Date, minute: number, lastRunDay: string | null): boo
   return day !== lastRunDay && now.getUTCHours() * 60 + now.getUTCMinutes() >= minute;
 }
 
+/** When the daily jobs last started and which of them failed and are waiting for another try. */
+export interface Schedule {
+  lastRunDay: string | null;
+  retry: { readonly at: number; readonly jobs: readonly Job[] } | null;
+}
+
+const RETRY_AFTER_MS = 60 * 60 * 1_000;
+
+/**
+ * Where the loop picks up after a restart. The daily run counts as done today only if it really
+ * finished today, and a job that failed and may be retried is tried again right away.
+ */
+export function resumeSchedule(
+  known: readonly Pick<InstanceJobState, "name" | "state" | "finishedAt">[],
+  daily: readonly Job[],
+): Schedule {
+  const last = (name: string) => known.find((job) => job.name === name);
+  const failed = daily.filter((job) => job.retry && last(job.name)?.state === "failed");
+  return {
+    lastRunDay: last("observation-cleanup")?.finishedAt?.slice(0, 10) ?? null,
+    retry: failed.length > 0 ? { at: 0, jobs: failed } : null,
+  };
+}
+
+/**
+ * One look at the clock: once a day runs every job; an hour after a failure runs again the jobs
+ * that failed and may be retried, every hour until they pass or the next daily run. Old data must
+ * not stay a day longer because the database was restarting at night.
+ */
+export async function runDue(
+  schedule: Schedule,
+  minute: number,
+  daily: readonly Job[],
+  run: (job: Job) => Promise<boolean>,
+  stopping: () => boolean = () => false,
+  now: () => Date = () => new Date(),
+) {
+  const start = now();
+  let due: readonly Job[] = [];
+  if (isDue(start, minute, schedule.lastRunDay)) {
+    schedule.lastRunDay = start.toISOString().slice(0, 10);
+    due = daily;
+  } else if (schedule.retry && start.getTime() >= schedule.retry.at) due = schedule.retry.jobs;
+  if (due.length === 0) return;
+  const failed: Job[] = [];
+  for (const job of due) {
+    if (stopping()) break;
+    if (!(await run(job)) && job.retry) failed.push(job);
+  }
+  // Counted from the end of the run: the address update before a cleanup can take hours.
+  schedule.retry =
+    failed.length > 0 ? { at: now().getTime() + RETRY_AFTER_MS, jobs: failed } : null;
+}
+
 async function main() {
   const connectionString = process.env.CHECKDROP_DATABASE_URL;
   if (!connectionString) throw new Error("CHECKDROP_DATABASE_URL is required.");
@@ -102,15 +159,19 @@ async function main() {
     name: "address-data",
     run: () => runNodeScript(dbScript("update-ruian-cli.js"), 3 * 60 * 60 * 1_000),
   };
+  // The address update is not retried within the day: one run can take hours, and the
+  // administration says a failed download is tried again at night.
   const daily: Job[] = [
     addressUpdate,
     {
       name: "observation-cleanup",
       run: () => runNodeScript(dbScript("cleanup-shadow-observations-cli.js"), 30 * 60 * 1_000),
+      retry: true,
     },
     {
       name: "session-cleanup",
       run: async () => `removed ${await admins.deleteExpiredSessions(new Date())}`,
+      retry: true,
     },
   ];
 
@@ -131,20 +192,20 @@ async function main() {
     running = null;
   }
 
-  // The daily run counts as done today only if it really finished today, not because we restarted.
-  const cleanup = (await status.jobs()).find((job) => job.name === "observation-cleanup");
-  let lastRunDay: string | null = cleanup?.finishedAt?.slice(0, 10) ?? null;
+  const schedule = resumeSchedule(await status.jobs(), daily);
   while (!stopping) {
-    const now = new Date();
-    if (isDue(now, minute, lastRunDay)) {
-      lastRunDay = now.toISOString().slice(0, 10);
-      for (const job of daily) {
-        if (stopping) break;
+    await runDue(
+      schedule,
+      minute,
+      daily,
+      async (job) => {
         running = runJob(status, job);
-        await running;
+        const ok = await running;
         running = null;
-      }
-    }
+        return ok;
+      },
+      () => stopping,
+    );
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 60_000);
       wake = () => {

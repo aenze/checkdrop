@@ -133,6 +133,52 @@ describe.each(variants)("hosted script lifecycle (%s script)", (_variant, script
     expect(f.calls("/v1/emails/validate")).toHaveLength(1);
   });
 
+  it("starts a new visit after a purchase and keeps the purchase with the visit that made it", async () => {
+    // The pages of one browser tab share their sessionStorage; each jsdom window has its own.
+    const open = async (url: string, from?: JSDOM["window"], purchase?: string) =>
+      fixture(scriptSource, "blur", url, (window) => {
+        for (const [key, value] of Object.entries({ ...from?.sessionStorage }))
+          window.sessionStorage.setItem(key, String(value));
+        Object.assign(window, {
+          AbortSignal,
+          dataLayer: purchase
+            ? [{ event: "purchase", ecommerce: { transaction_id: purchase } }]
+            : [],
+        });
+      });
+    const visits = (f: Awaited<ReturnType<typeof fixture>>, event: string) =>
+      f
+        .calls("/v1/checkout/events")
+        .filter(([, options]) => String(options?.body).includes(`"${event}"`))
+        .map(([url]) => new URL(String(url)).searchParams.get("session"));
+
+    const cart = await open("https://shop.test/kosik");
+    cart.type("#email", "jana@seznam.cz");
+    const [first] = visits(cart, "started");
+    expect(first).toMatch(/^[a-f0-9-]{36}$/);
+
+    const thanks = await open("https://shop.test/dekujeme", cart.window, "QA-1");
+    await thanks.wait(1100);
+    expect(visits(thanks, "purchase_reported")).toEqual([first]);
+    // A shop that never reloads the page starts the next checkout right here.
+    thanks.type("#email", "jana@seznam.cz");
+    const [onThanks] = visits(thanks, "started");
+    expect(onThanks).toMatch(/^[a-f0-9-]{36}$/);
+    expect(onThanks).not.toBe(first);
+
+    // The second, unfinished checkout in the same tab is a visit of its own.
+    const again = await open("https://shop.test/kosik", thanks.window);
+    again.type("#email", "jana@seznam.cz");
+    const [second] = visits(again, "started");
+    expect(second).toMatch(/^[a-f0-9-]{36}$/);
+    expect(second).not.toBe(first);
+
+    // The thank-you page opened once more still reports the purchase for the first visit.
+    const reloaded = await open("https://shop.test/dekujeme", cart.window, "QA-1");
+    await reloaded.wait(1100);
+    expect(visits(reloaded, "purchase_reported")).toEqual([first]);
+  });
+
   it("reports the checkout on a plain HTTP page without crypto.randomUUID", async () => {
     const f = await fixture(scriptSource, "blur", "http://shop.test/kosik", (window) => {
       Object.defineProperty(window.crypto, "randomUUID", { value: undefined, configurable: true });

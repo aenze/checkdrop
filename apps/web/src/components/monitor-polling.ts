@@ -56,3 +56,34 @@ export function startMonitorPolling<T>(options: {
     window.removeEventListener("offline", availabilityChanged);
   };
 }
+
+/**
+ * Loads what else belongs to the rows on screen, here the checkouts of the visible cases. The
+ * previous result stays until the new one arrives and an error shows only once a load has failed,
+ * so loading again with every refresh does not make the column flicker.
+ */
+export function reloadQuietly<T>(options: {
+  /** Null when there is nothing to load for. */
+  load: ((signal: AbortSignal) => Promise<T>) | null;
+  empty: T;
+  receive: (value: T) => void;
+  unavailable: (value: boolean) => void;
+}) {
+  const controller = new AbortController();
+  if (!options.load) {
+    options.receive(options.empty);
+    options.unavailable(false);
+    return () => controller.abort();
+  }
+  void options.load(controller.signal).then(
+    (value) => {
+      if (controller.signal.aborted) return;
+      options.receive(value);
+      options.unavailable(false);
+    },
+    () => {
+      if (!controller.signal.aborted) options.unavailable(true);
+    },
+  );
+  return () => controller.abort();
+}

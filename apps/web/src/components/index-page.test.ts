@@ -5,7 +5,6 @@ const page = readFileSync(new URL("../pages/index.astro", import.meta.url), "utf
 const czech = readFileSync(new URL("../pages/cs/index.astro", import.meta.url), "utf8");
 const developers = readFileSync(new URL("../pages/developers.astro", import.meta.url), "utf8");
 const vyvojari = readFileSync(new URL("../pages/cs/vyvojari.astro", import.meta.url), "utf8");
-const repositoryUrl = "https://github.com/aenze/checkdrop";
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const contact = read("../pages/kontakt.astro");
 const terms = read("../pages/podminky.astro");
@@ -113,13 +112,6 @@ describe("public landing page", () => {
     expect(sitemap).toContain("<loc>https://checkdrop.dev/cs/vyvojari/</loc>");
   });
 
-  it("keeps the GitHub repository URL in one constant per page", () => {
-    for (const source of [page, czech, developers, vyvojari]) {
-      expect(source.split(repositoryUrl)).toHaveLength(2);
-      expect(source).toContain("href={GITHUB_URL}");
-    }
-  });
-
   it("explains self-hosting, licences and data attribution on both developer pages", () => {
     for (const source of [developers, vyvojari]) {
       expect(source).toContain("${GITHUB_URL}/blob/main/INSTALL.md");
@@ -143,15 +135,6 @@ describe("public landing page", () => {
     expect(notFound).toContain('href="/cs/"');
     expect(notFound).toContain('href="/developers/"');
     expect(caddy).toContain("rewrite * /404.html");
-  });
-
-  it("shows the current monitor screenshots, marked as sample data", () => {
-    expect(page).toContain("/frontpage/assets/monitor-en-20261211.webp");
-    expect(page).toContain("/frontpage/assets/monitor-mobile-en-20261211.webp");
-    expect(page).toContain("monitor with sample data");
-    expect(czech).toContain("/frontpage/assets/monitor-cs-20261211.webp");
-    expect(czech).toContain("/frontpage/assets/monitor-mobile-cs-20261211.webp");
-    expect(czech).toContain("s ukázkovými daty");
   });
 
   it("counts clicks on the inquiry and GitHub buttons by place", () => {

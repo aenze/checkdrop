@@ -3,6 +3,39 @@
 Every release lists what changed for people running Checkdrop and whether it contains database
 migrations. Installations update automatically; migrations run before the new server starts.
 
+## 0.1.16 — 2026-12-27
+
+- **Correcting a digit in the middle of a phone.** After every key the caret jumped to the end of
+  the number, so a customer who deleted a wrong digit typed the right one at the end:
+  `+420 777 123 456` with the 1 replaced by a 9 became `+420 777 234 569`, and the order could leave
+  with that number. The caret now stays where the customer edits: typing, Backspace, Delete, a
+  selection and a paste.
+- **Deleting the first digit keeps `+420`.** In `+420 700 123 456`, deleting the 7 left `+123 456`,
+  because the two zeros were read as a dialling code. A code is now read only from what the customer
+  types or pastes.
+- **Slovak numbers with a 0 only at home.** `0905 123 456` becomes `+421 905 123 456` only when the
+  country of the order is Czechia or Slovakia, or the form has no country to choose. With another
+  country the digits stay as typed: Croatian and Ukrainian mobiles are written the same way.
+- **A full disk no longer empties `.env`.** When the disk filled up during an update, putting the
+  previous version back could replace `.env` with an empty file. The passwords and the encryption
+  key were gone and the services did not start until someone restored the file from `backups/`.
+  `.env` is now replaced only by a complete new file, written and read back first. A first
+  installation on a full disk leaves no half-written `.env` behind either.
+- **A failed download is tried again the next night.** Files of a new version that arrived damaged
+  were recorded like a version that does not start, and automatic updates skipped that version
+  until someone ran `./checkdrop update`. A download that fails now ends with `download_failed` or
+  `checksum_mismatch`, changes nothing and is tried again.
+- **A failed nightly cleanup is tried again within the hour.** When the removal of observations
+  older than 90 days or of expired sessions failed once, for example while the database was
+  restarting, it waited for the next night. It now runs again every hour until it passes, also
+  after a restart of the jobs service. The address update still waits for the night.
+- **The Monitor shows how a checkout ended.** The state of a checkout was loaded only when the
+  list of cases changed, so an order placed later stayed "in progress" until the page was loaded
+  again. It now loads with every refresh, without the column blinking. A second checkout in the
+  same browser tab is a visit of its own, so it no longer counts as finished because of the first
+  order; the thank-you page still reports the order for the visit that made it.
+- Migrations: none.
+
 ## 0.1.15 — 2026-12-23
 
 - **Phone fields with a character limit.** In a field limited to 16–21 characters, where the `+420 `
