@@ -25,12 +25,12 @@ const keys: PilotApiKeyRecord[] = [
   },
 ];
 
-function store(): PilotStore & { events: UsageEventInput[] } {
+function store(records = keys): PilotStore & { events: UsageEventInput[] } {
   const events: UsageEventInput[] = [];
   return {
     events,
     async findApiKeyByPrefix(prefix) {
-      return keys.find((key) => key.keyPrefix === prefix) ?? null;
+      return records.find((key) => key.keyPrefix === prefix) ?? null;
     },
     async createApiKey() {},
     async recordUsage(input) {
@@ -104,6 +104,18 @@ describe("company autocomplete", () => {
     const other = await search(target, shopB, "2708");
     expect(other.status).toBe("no_match");
     expect(other.suggestions).toEqual([]);
+  });
+
+  it("separates two shops that share the installation's one project", async () => {
+    const target = app(
+      store(
+        keys.map((key) => ({ ...key, projectRef: "default", integrationId: `shop-${key.id}` })),
+      ),
+    );
+    await search(target, shopA, "Alza");
+
+    expect((await search(target, shopA, "2708")).suggestions).toHaveLength(1);
+    expect((await search(target, shopB, "2708")).suggestions).toEqual([]);
   });
 
   it("counts every request, not every distinct query once", async () => {

@@ -376,12 +376,13 @@ export function createApp(dependencies: AppDependencies = {}) {
       whenBusy: (query) => unavailableCompanySearch(query),
     },
   );
-  // Companies seen in ARES answers, used for IČO prefix suggestions without another request. Kept
-  // per project: one shop must not see which companies the customers of another shop looked up.
+  // Companies seen in ARES answers, used for IČO prefix suggestions without another request.
   const knownCompanies = new BoundedMap<string, AresCompany>(5_000);
   const pendingAddressQueries: PendingAddressQueries = new BoundedMap(5_000);
-  const knownCompanyKey = (apiKey: PilotApiKeyRecord, ico: string) =>
-    `${apiKey.projectRef.length}:${apiKey.projectRef}:${ico}`;
+  const rememberCompany = (authenticated: AuthenticatedRequest, company: AresCompany) => {
+    const scope = knownCompanyScope(authenticated);
+    if (scope) knownCompanies.set(`${scope}${company.ico}`, company);
+  };
   const pilotStore = resolvePilotStore(dependencies);
   const observationEncryptionKey =
     dependencies.observationEncryptionKey ??
@@ -767,12 +768,14 @@ export function createApp(dependencies: AppDependencies = {}) {
     let result: AresAutocompleteResult;
     const startedAt = monotonicNow();
     if (/^\d{3,7}$/.test(query)) {
-      const prefix = knownCompanyKey(authenticated.apiKey, query);
+      const scope = knownCompanyScope(authenticated);
       const companies: AresCompany[] = [];
-      for (const [key, company] of knownCompanies.entries()) {
-        if (!key.startsWith(prefix)) continue;
-        companies.push(company);
-        if (companies.length >= limit) break;
+      if (scope) {
+        for (const [key, company] of knownCompanies.entries()) {
+          if (!key.startsWith(`${scope}${query}`)) continue;
+          companies.push(company);
+          if (companies.length >= limit) break;
+        }
       }
       result = {
         object: "company_suggestion_list",
@@ -785,9 +788,7 @@ export function createApp(dependencies: AppDependencies = {}) {
       };
     } else {
       result = await searchCompanies(query, limit);
-      for (const company of result.companies) {
-        knownCompanies.set(knownCompanyKey(authenticated.apiKey, company.ico), company);
-      }
+      for (const company of result.companies) rememberCompany(authenticated, company);
     }
     const durationMs = elapsedMilliseconds(startedAt, monotonicNow());
     const usageFailure = await recordUsage(
@@ -1692,12 +1693,7 @@ export function createApp(dependencies: AppDependencies = {}) {
 
     const validationStartedAt = monotonicNow();
     const validated = await validateCompanyIdWithAres(lookupAres, body.company_id, now);
-    if (validated.company) {
-      knownCompanies.set(
-        knownCompanyKey(authenticated.apiKey, validated.company.ico),
-        validated.company,
-      );
-    }
+    if (validated.company) rememberCompany(authenticated, validated.company);
     const durationMs = elapsedMilliseconds(validationStartedAt, monotonicNow());
     const envelope: ValidationEnvelope = {
       id: randomId(),
@@ -2216,6 +2212,28 @@ async function authenticateRequest(
   const authenticationLimit = rateLimiter.consumeAuthentication(prefix);
   if (!authenticationLimit.allowed) return rateLimited(context, authenticationLimit);
   return { apiKey, rawKey };
+}
+
+/**
+ * Whose earlier lookups may answer an IČO prefix. A private key belongs to one shop's server and
+ * shares them within that shop; all shops of an installation can live in one project, so only a key
+ * without an integration falls back to its project. The site key of the hosted script is public:
+ * there every checkout session sees only its own lookups, and a request without a session
+ * remembers nothing.
+ */
+function knownCompanyScope({
+  apiKey,
+  embed,
+  trustedClientMetadata,
+}: AuthenticatedRequest): string | null {
+  if (!embed) {
+    const [kind, owner] = apiKey.integrationId
+      ? ["integration", apiKey.integrationId]
+      : ["project", apiKey.projectRef];
+    return `${kind}:${owner.length}:${owner}:`;
+  }
+  const session = trustedClientMetadata?.checkoutSessionRef;
+  return session ? `session:${session}:` : null;
 }
 
 async function authenticateValidationRequest(

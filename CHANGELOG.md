@@ -3,6 +3,17 @@
 Every release lists what changed for people running Checkdrop and whether it contains database
 migrations. Installations update automatically; migrations run before the new server starts.
 
+## 0.1.17 — 2026-12-30
+
+- **Company suggestions stay within one shop.** While a customer types the first digits of a Czech
+  company number (IČO), Checkdrop suggests companies the server has already looked up. The checkout
+  script now offers only companies looked up during the same visit, and a private key only companies
+  looked up by the same shop. Before, an installation with several shops in one project could
+  suggest a company another shop's customer had looked up. Search by name and the lookup of a
+  complete number work as before.
+
+No database migrations.
+
 ## 0.1.16 — 2026-12-27
 
 - **Correcting a digit in the middle of a phone.** After every key the caret jumped to the end of

@@ -10,7 +10,7 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { createEmbedWriteQuota } from "../src/embed-write-quota.js";
-import type { AresLookupResult } from "../src/providers/ares.js";
+import type { AresCompany, AresLookupResult } from "../src/providers/ares.js";
 import { createPilotRateLimiter } from "../src/rate-limit.js";
 
 const ORIGIN = "https://shop.example";
@@ -275,6 +275,89 @@ async function configBody(response: Response) {
   delete body.request_id;
   return body;
 }
+
+describe("company suggestions through the public site key", () => {
+  const company = {
+    ico: "27082440",
+    name: "TEST-Odběratel s.r.o.",
+    vat_id: "CZ27082440",
+    address: "Jankovcova 1522/53, Praha",
+    address_standardized: true,
+    updated_at: "2026-08-16",
+    primary_source: "res",
+    registered_office: {
+      street_line: "Jankovcova 1522/53",
+      city: "Praha",
+      postal_code: "17000",
+      country: "CZ",
+    },
+  } as AresCompany;
+
+  function companyApp() {
+    const { app } = embedApp({
+      lookupAres: async (input) => ({
+        object: "company_lookup_result",
+        provider: "ares",
+        input,
+        normalized_ico: company.ico,
+        lookup_state: "confirmed",
+        status: "valid",
+        recommended_action: "accept",
+        company,
+        issues: [],
+        evidence: [],
+      }),
+      searchAres: async (input) => ({
+        object: "company_suggestion_list",
+        provider: "ares",
+        input,
+        status: "matched",
+        companies: [company],
+        issues: [],
+        evidence: [],
+      }),
+    });
+    return async (path: string, body: object, session: string | null) => {
+      const response = await app.request(
+        `${path}?site=${SITE}&form=form-checkout${session ? `&session=${session}` : ""}`,
+        {
+          method: "POST",
+          headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+          body: JSON.stringify({ ...body, country: "CZ" }),
+        },
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()) as { suggestions?: { ico: string }[] };
+    };
+  }
+  const prefix = async (
+    request: ReturnType<typeof companyApp>,
+    session: string | null,
+  ): Promise<string[]> =>
+    (
+      (await request("/v1/companies/autocomplete", { query: "2708" }, session)).suggestions ?? []
+    ).map(({ ico }) => ico);
+
+  it.each([
+    ["a validated IČO", "/v1/company-ids/validate", { company_id: "27082440" }],
+    ["a name search", "/v1/companies/autocomplete", { query: "TEST-Odběratel" }],
+  ])("keeps %s inside the shopper's own checkout session", async (_label, path, body) => {
+    const request = companyApp();
+    await request(path, body, SESSION_A);
+
+    expect(await prefix(request, SESSION_A)).toEqual(["27082440"]);
+    expect(await prefix(request, SESSION_B)).toEqual([]);
+    expect(await prefix(request, null)).toEqual([]);
+  });
+
+  it("remembers nothing for a request without a checkout session", async () => {
+    const request = companyApp();
+    await request("/v1/company-ids/validate", { company_id: "27082440" }, null);
+
+    expect(await prefix(request, null)).toEqual([]);
+    expect(await prefix(request, SESSION_A)).toEqual([]);
+  });
+});
 
 describe("runtime integration cache", () => {
   it("serves cached integrations without spending lookup admission behind a shared IP", async () => {

@@ -48,7 +48,8 @@ as a name, so `MUDr. Novák` stays incomplete. A form can use one `full_name` fi
 `POST /v1/companies/autocomplete` takes a query of at least three characters and returns at most
 five companies. Names are searched in ARES; an exact eight-digit IČO uses the same check as
 `/v1/company-ids/validate`. ARES cannot search by a partial IČO, so a numeric prefix can only match
-a company the server has recently loaded. Both operations return the same `company` object with
+a company the server has recently loaded: with a private key for the same shop, in the hosted
+script for the same checkout session only. Both operations return the same `company` object with
 name, normalized IČO, optional DIČ and structured registered address.
 
 In a form, choosing a company fills only the mapped company and billing fields as one step that can

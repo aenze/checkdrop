@@ -1148,25 +1148,6 @@ h2 {
   }
 }
 
-.inquiry-consent {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-top: 18px;
-  font-size: 14px;
-  line-height: 1.5;
-  color: var(--muted);
-  cursor: pointer;
-}
-.inquiry .inquiry-consent input {
-  flex: 0 0 18px;
-  width: 18px;
-  min-width: 18px;
-  height: 18px;
-  margin: 2px 0 0;
-  padding: 0;
-  accent-color: var(--blue);
-}
 .inquiry-foot {
   display: flex;
   align-items: center;
@@ -1196,7 +1177,6 @@ h2 {
 }
 .inquiry-note a,
 .inquiry-status a,
-.inquiry-consent a,
 .cta small a,
 .way :is(p, .way-list li) a {
   color: inherit;

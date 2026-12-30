@@ -34,8 +34,6 @@ export const inquiryCopy = {
     note: "Formulář běží s Checkdropem: zkuste překlep v e-mailu, telefon bez předvolby nebo IČO firmy.",
     privacy: "Jak s údaji nakládáme",
     privacyHref: "/soukromi/",
-    newsletter:
-      "Chci občas dostat e-mail s novinkami o Checkdropu. Souhlas můžu kdykoli odvolat odkazem v e-mailu nebo na support@checkdrop.dev.",
   },
   en: {
     name: "Full name",
@@ -68,8 +66,6 @@ export const inquiryCopy = {
     note: "This form runs Checkdrop: try a typo in the e-mail, a phone without the prefix or a Czech company ID.",
     privacy: "How we handle the data",
     privacyHref: "/soukromi/",
-    newsletter:
-      "Send me occasional e-mails with Checkdrop news. I can withdraw at any time through the link in each e-mail or at support@checkdrop.dev.",
   },
 } as const;
 

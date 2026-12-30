@@ -43,7 +43,6 @@ const messages = JSON.stringify(inquiryMessages(lang));
     <div class="field wide"><label for="inquiry-shop">{copy.shop}</label><input id="inquiry-shop" name="shop_url" inputmode="url" placeholder={copy.shopHint} maxlength="300"></div>
     <div class="field wide"><label for="inquiry-message">{copy.message}</label><textarea id="inquiry-message" name="message" rows="3" maxlength="4000"></textarea></div>
   </div>
-  <label class="inquiry-consent"><input type="checkbox" name="newsletter" value="ano"><span>{copy.newsletter}</span></label>
   <div class="cf-turnstile" data-sitekey={turnstileSiteKey} data-appearance="interaction-only" data-language={lang} data-response-field-name="cf-turnstile-response"></div>
   <div class="inquiry-foot">
     <button class="btn btn-blue" type="submit" disabled>{copy.submit}</button>
