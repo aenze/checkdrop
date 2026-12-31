@@ -18,12 +18,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.33.0
           run_install: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -50,6 +52,7 @@ jobs:
           bash tests/installer/download.sh
           bash tests/installer/env.sh
           bash tests/installer/release.sh
+          bash tests/installer/workflows.sh
           printf 'CHECKDROP_VERSION=0.0.0\nCHECKDROP_POSTGRES_PASSWORD=x\nCHECKDROP_PUBLIC_URL=http://localhost:8080\nCHECKDROP_OPERATOR_TOKEN=x\nCHECKDROP_PILOT_API_KEY=x\nCHECKDROP_EMBED_SIGNING_SECRET=x\nCHECKDROP_OBSERVATION_ENCRYPTION_KEY=x\nCHECKDROP_SITE_ADDRESS=http://localhost\n' > /tmp/ci.env
           docker compose --env-file /tmp/ci.env -f compose.yaml -f compose.build.yaml config --quiet
           # The API and administration addresses follow CHECKDROP_PUBLIC_URL unless set on their own.
@@ -92,12 +95,14 @@ jobs:
       # Used by the Monitor case-paging test (PR #125); harmless while that test does not exist.
       CHECKDROP_MONITOR_TEST_DATABASE_URL: postgresql://test:test@127.0.0.1:5432/checkdrop_monitor_qa
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.33.0
           run_install: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm

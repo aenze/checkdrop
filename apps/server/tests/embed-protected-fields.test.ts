@@ -493,6 +493,44 @@ describe.each(variants)(
       expect(f.input(".f1").value).toBe(`${secret}2`);
     });
 
+    // A wrong or hostile configuration points a mapped field at the shop's payment or login data.
+    it.each([
+      ["a card number", 'autocomplete="cc-number"'],
+      ["a card security code", 'autocomplete="section-pay CC-CSC"'],
+      ["a one-time code", 'autocomplete="one-time-code"'],
+      ["a password shown as text", 'autocomplete="current-password"'],
+    ])("never reads %s, whatever the configuration maps", async (_what, attribute) => {
+      const secret = "TEST-4111-1111";
+      const f = await fixture(source, `<input id="pay" ${attribute}><input id="other">`, [
+        field("full_name", "#pay", { require_complete_name: true }),
+        field("street_line", "#pay", { context: "shipping" }),
+      ]);
+      f.type("#pay", secret);
+      f.leave("#pay");
+      // The field is treated as if it were not on the page, so its rule cannot hold the order.
+      expect(f.submit().defaultPrevented).toBe(false);
+      // The shop dropping the marker later does not hand the value over either.
+      f.input("#pay").removeAttribute("autocomplete");
+      f.type("#pay", "1");
+      f.leave("#pay");
+      f.submit();
+      await f.settle();
+      expect(f.sent().filter((call) => call.includes("TEST-4111"))).toEqual([]);
+      expect(f.sent().filter((call) => call.includes("/validate"))).toEqual([]);
+      expect(f.sent().filter((call) => call.includes("/autocomplete"))).toEqual([]);
+      expect(f.input("#pay").value).toBe(`${secret}1`);
+    });
+
+    it("still checks fields with an ordinary autocomplete purpose", async () => {
+      const f = await fixture(source, '<input id="name" autocomplete="section-ship name">', [
+        field("full_name", "#name"),
+      ]);
+      f.type("#name", "TEST Jana Nováková");
+      f.leave("#name");
+      await f.settle();
+      expect(f.sent().some((call) => call.includes("/v1/names/validate"))).toBe(true);
+    });
+
     it("stops blocking on an open page as soon as the shop pauses Checkdrop", async () => {
       const f = await fixture(source, `<input id="phone">${country}`, [
         field("phone", "#phone", { require_valid_phone: true }),

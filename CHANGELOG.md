@@ -3,6 +3,19 @@
 Every release lists what changed for people running Checkdrop and whether it contains database
 migrations. Installations update automatically; migrations run before the new server starts.
 
+## 0.1.18 — 2026-12-31
+
+- **Card, one-time code and password fields are never read.** The checkout script already skipped
+  password inputs. It now also skips every field the shop marks with `autocomplete` as payment card
+  data (`cc-*`), a one-time code or a password, whatever the field mapping in the administration
+  says. Name, e-mail, phone and address fields work as before.
+- **Changes in the administration only from the administration.** A request that changes something is
+  accepted only when it comes from the administration's own pages. Signing in already worked this way.
+- **Safer releases.** Dependencies, tests and builds run without the right to publish, and every
+  GitHub action used is pinned to an exact revision. Images and release files stay the same.
+
+No database migrations.
+
 ## 0.1.17 — 2026-12-30
 
 - **Company suggestions stay within one shop.** While a customer types the first digits of a Czech

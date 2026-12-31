@@ -88,6 +88,9 @@ the secrets in `.env` and the database.
   the request body is read. Expired counters are swept at most once per second.
 - Default sign-in is an administrator account with e-mail and password. Caddy checks the session
   with `forward_auth` before it serves the administration or the administration API.
+- A request that changes something is accepted only with the `Origin` of the administration
+  itself. The session cookie also travels with requests from other sites under the same domain,
+  for example a shop next to its Checkdrop; such a page cannot start a scan or change a setting.
 - The first account is created with a one-time setup code printed by the installer.
 - `CHECKDROP_ADMIN_AUTH=external` turns the password sign-in off for installations behind an access
   proxy that authenticates every request. Use it only when nothing reaches Caddy around that proxy.
@@ -102,6 +105,17 @@ the secrets in `.env` and the database.
   `.env`.
 - API keys are shown once and stored only as one-way verifiers.
 
+## Releases
+
+- The release workflow runs installation, tests and the build of the checks with a read-only
+  token. Only its publishing job may write images and release files; it runs no package manager
+  and no code from npm packages outside the image builds, and uses only actions pinned to a
+  commit. `tests/installer/workflows.sh` fails the checks when a workflow stops meeting this.
+- Automatic updates trust the releases of the project's GitHub repository: the updater checks the
+  downloaded files against the checksums of the release, and the images are pinned by digest.
+  The release itself carries no separate signature. An installation that must not follow that
+  trust sets `CHECKDROP_AUTO_UPDATE=false` and updates by hand after reading the release.
+
 ## Form data
 
 - The page embeds one script tag with a public site key. The script loads a configuration bound to
@@ -110,6 +124,9 @@ the secrets in `.env` and the database.
   formatting a valid Czech phone number, which can be undone with one click. Stopping a submit
   whose details make delivery impossible is a per-field setting that the administrator turns on.
 - If Checkdrop does not answer in time, or any request fails, the form submits as before.
+- The script never reads a password field, nor a field the shop marks with `autocomplete` as
+  payment card data (`cc-*`), a one-time code or a password. No field mapping can change that,
+  so a mistaken or tampered configuration cannot send such values to Checkdrop.
 - Full values shown in the monitor are encrypted per value (AES-256-GCM, bound to the observation and
   field) with a key kept outside PostgreSQL. Observations and checkout events are deleted after
   90 days by the `jobs` service.

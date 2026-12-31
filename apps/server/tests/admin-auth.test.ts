@@ -41,9 +41,9 @@ function instance(
       { incoming: { socket: { remoteAddress: peer } } },
     );
   const cookieOf = (response: Response) => response.headers.get("Set-Cookie")?.split(";")[0] ?? "";
-  const verify = (uri: string, cookie = "") =>
+  const verify = (uri: string, cookie = "", forwarded: Record<string, string> = {}) =>
     app.request("/v1/admin/auth/verify", {
-      headers: { "X-Forwarded-Uri": uri, ...(cookie ? { Cookie: cookie } : {}) },
+      headers: { "X-Forwarded-Uri": uri, ...(cookie ? { Cookie: cookie } : {}), ...forwarded },
     });
   const setup = (overrides: Record<string, unknown> = {}) =>
     post("/v1/admin/auth/setup", {
@@ -113,6 +113,32 @@ describe("administrator sign-in", () => {
     const signedOut = await t.post("/v1/admin/auth/sign-out", {}, { Cookie: cookie });
     expect(signedOut.status).toBe(204);
     expect((await t.verify("/monitor", cookie)).status).toBe(302);
+  });
+
+  it("lets a signed-in session change things only from the administration's own pages", async () => {
+    const t = instance();
+    const cookie = t.cookieOf(await t.setup());
+    const scan = "/checkdrop/v1/operator/integrations/TEST-site/scan";
+    const change = (method: string, from?: string) =>
+      t.verify(scan, cookie, { "X-Forwarded-Method": method, ...(from ? { Origin: from } : {}) });
+
+    for (const method of ["POST", "PUT", "DELETE", "PATCH", "post"]) {
+      expect((await change(method, origin)).status, method).toBe(204);
+      // Another site of the same domain: the browser still sends the session cookie.
+      const sibling = await change(method, "https://shop.example.com");
+      expect(sibling.status, method).toBe(403);
+      await expect(sibling.json()).resolves.toEqual({ error: "origin_not_allowed" });
+      expect((await change(method)).status, method).toBe(403);
+      expect((await change(method, "null")).status, method).toBe(403);
+    }
+    // Reading and opening pages stays as it was, with or without an Origin header.
+    expect((await change("GET")).status).toBe(204);
+    expect((await change("GET", "https://shop.example.com")).status).toBe(204);
+    expect((await t.verify("/monitor", cookie)).status).toBe(204);
+    // Without a session the answer does not depend on the origin check passing.
+    expect(
+      (await t.verify(scan, "", { "X-Forwarded-Method": "POST", Origin: origin })).status,
+    ).toBe(401);
   });
 
   it("ends the session after twelve hours", async () => {

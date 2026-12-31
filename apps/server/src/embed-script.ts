@@ -3304,12 +3304,29 @@ function checkdropEmbedRuntime(
   };
 
   // The only way to a field's value. A shop may rebuild its form so that a password gets the
-  // selector of a mapped field; such a field is treated as if it were not on the page.
+  // selector of a mapped field; such a field is treated as if it were not on the page. The same
+  // holds for a field the shop itself marks as payment card data, a one-time code or a password:
+  // no configuration, mistaken or malicious, can make Checkdrop read or send it.
   function asValueControl(value: EventTarget | null): ValueControl | null {
     if (!(value instanceof Element) || !("value" in value)) return null;
     const control = value as ValueControl;
-    if (control.type === "password") passwordControls.add(control);
+    if (control.type === "password" || marksSecret(control)) passwordControls.add(control);
     return passwordControls.has(control) ? null : control;
+  }
+
+  function marksSecret(control: Element) {
+    const purpose = control.getAttribute("autocomplete");
+    if (!purpose) return false;
+    return purpose
+      .toLowerCase()
+      .split(/\s+/)
+      .some(
+        (token) =>
+          token.startsWith("cc-") ||
+          token === "one-time-code" ||
+          token === "current-password" ||
+          token === "new-password",
+      );
   }
 
   function firstControl(selector: string, rootSelector = "body"): ValueControl | null {

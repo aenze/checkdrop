@@ -290,6 +290,16 @@ export function registerAdminAuthRoutes(app: Hono, options: AdminAuthOptions) {
    * request through. Pages are redirected to the sign-in page; API calls get 401.
    */
   app.get("/v1/admin/auth/verify", async (context) => {
+    // The web server passes on the method of the request it is asking about. A request that
+    // changes something must come from the administration's own pages: the session cookie alone
+    // also travels with requests from other sites under the same domain, such as a shop that
+    // runs next to its Checkdrop.
+    const method = context.req.header("X-Forwarded-Method")?.trim().toUpperCase() || "GET";
+    if (
+      !["GET", "HEAD", "OPTIONS"].includes(method) &&
+      context.req.header("Origin") !== options.adminOrigin
+    )
+      return fail(context, 403, "origin_not_allowed");
     if (await readSession(context)) return context.body(null, 204, { "Cache-Control": "no-store" });
     const original = context.req.header("X-Forwarded-Uri") ?? "/";
     if (original.startsWith("/checkdrop/") || original.startsWith("/v1/"))
